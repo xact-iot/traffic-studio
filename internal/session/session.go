@@ -1,0 +1,933 @@
+package session
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"net"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"traffic-studio/internal/demand"
+	"traffic-studio/internal/kpi"
+	"traffic-studio/internal/live"
+	"traffic-studio/internal/model"
+	"traffic-studio/internal/osm"
+	"traffic-studio/internal/signal"
+	"traffic-studio/internal/sumonet"
+	"traffic-studio/internal/sumotools"
+	"traffic-studio/internal/traci"
+)
+
+type command struct {
+	action string
+	value  float64
+	actor  string
+	reply  chan live.Status
+}
+
+type detector struct {
+	model.Detector
+	tl       string
+	interDev string
+	// interval aggregation
+	ids       map[string]bool // vehicles seen on an E1 in the previous step
+	count     int
+	occSum    float64
+	speedSum  float64
+	speedN    int
+	halting   int
+	steps     int
+	lastFlow  float64
+	lastOcc   float64
+	lastSpeed float64
+}
+
+// Session is one running simulation.
+type Session struct {
+	m        *Manager
+	run      *model.Run
+	scenario *model.Scenario
+	network  *model.Network
+	version  *model.NetworkVersion
+	inters   []model.Intersection
+	actor    string
+
+	net      *sumonet.Network
+	edgeIdx  map[string]int
+	edgeVmax []float64
+	proc     *sumotools.Process
+	conn     *traci.Conn
+	dir      string
+
+	ctrls       map[string]*signal.Controller
+	native      map[string]string // tl -> reason SUMO runs it
+	nativeState map[string]string
+	detectors   []*detector
+	detByID     map[string]*detector
+
+	beginS, measureS, endS int
+	stepLen                float64
+
+	cmds   chan command
+	done   chan struct{}
+	paused bool
+	speed  float64
+
+	names   *live.NameTable
+	keys    map[string]int
+	types   []live.VehicleType
+	typeIdx map[string]int
+
+	// live counters
+	simTime   float64
+	inserted  int
+	arrived   int
+	loaded    int
+	teleports int
+	collided  int
+	running   int
+	waiting   int
+	vehicles  []live.Vehicle
+	stepMS    float64
+	rtf       float64
+	seq       uint64
+	started   time.Time
+
+	statusMu   sync.Mutex
+	lastStatus live.Status
+
+	viewers    atomic.Int32
+	lastViewer atomic.Int64
+
+	lastFrame   time.Time
+	lastRTDB    time.Time
+	rtdbBusy    atomic.Bool
+	rtdbSimFrom float64
+}
+
+func (s *Session) setViewers(n int) {
+	s.viewers.Store(int32(n))
+	s.lastViewer.Store(time.Now().UnixNano())
+}
+
+func (s *Session) event(kind, msg, actor string) {
+	e := model.RunEvent{Time: time.Now().UTC(), SimTime: s.simTime, Kind: kind, Message: msg, Actor: actor}
+	if err := s.m.Store.AddRunEvent(context.Background(), s.run.ID, &e); err != nil {
+		s.m.Log.Warn("run event", "err", err)
+	}
+	s.m.Hub.Event(s.run.ID, e)
+}
+
+func freePort() (int, error) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	defer l.Close()
+	return l.Addr().(*net.TCPAddr).Port, nil
+}
+
+// prepare loads inputs, starts SUMO, subscribes and creates controllers.
+func (s *Session) prepare(ctx context.Context) error {
+	m, sc, n := s.m, s.scenario, s.network
+	v, err := m.Store.GetVersion(ctx, n.ID, sc.VersionNumber)
+	if err != nil {
+		return fmt.Errorf("network version %d: %w", sc.VersionNumber, err)
+	}
+	s.version = v
+	if s.inters, err = m.Store.ListIntersections(ctx, v.ID); err != nil {
+		return err
+	}
+	verDir := m.Layout.Version(n.Tenant, n.Scope, n.ID, v.Number)
+	netPath := filepath.Join(verDir, "network.net.xml")
+	if s.net, err = sumonet.ReadFile(netPath); err != nil {
+		return fmt.Errorf("read network: %w", err)
+	}
+	s.edgeIdx = map[string]int{}
+	for i, e := range s.net.NormalEdges() {
+		s.edgeIdx[e.ID] = i
+		s.edgeVmax = append(s.edgeVmax, math.Max(e.Speed(), 1))
+	}
+	routes, err := m.Layout.Resolve(n.Tenant, n.Scope, n.ID, sc.Demand.RoutesFile)
+	if err != nil || sc.Demand.RoutesFile == "" {
+		return errors.New("scenario has no demand")
+	}
+	if s.beginS, s.measureS, err = sc.StartSeconds(); err != nil {
+		return err
+	}
+	s.endS = s.measureS + sc.DurationS
+	s.stepLen = sc.Sim.StepLengthS
+
+	s.dir = m.runDir(s.run)
+	if err := os.MkdirAll(filepath.Join(s.dir, "outputs"), 0o750); err != nil {
+		return err
+	}
+	additional := []string{filepath.Join(verDir, "vtypes.add.xml"), filepath.Join(verDir, "detectors.add.xml")}
+	cfg := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<!-- traffic-studio run %s: scenario %s revision %d -->
+<configuration>
+    <input>
+        <net-file value="%s"/>
+        <route-files value="%s"/>
+        <additional-files value="%s"/>
+    </input>
+    <time>
+        <begin value="%d"/>
+        <end value="%d"/>
+        <step-length value="%g"/>
+    </time>
+    <processing>
+        <time-to-teleport value="%d"/>
+        <ignore-route-errors value="true"/>
+        <collision.action value="warn"/>
+    </processing>
+    <random_number>
+        <seed value="%d"/>
+    </random_number>
+    <output>
+        <tripinfo-output value="outputs/tripinfo.xml.gz"/>
+        <tripinfo-output.write-unfinished value="true"/>
+        <statistic-output value="outputs/statistics.xml"/>
+        <summary-output value="outputs/summary.xml.gz"/>
+    </output>
+    <report>
+        <no-step-log value="true"/>
+        <no-warnings value="true"/>
+    </report>
+</configuration>
+`, s.run.ID, sc.ID, sc.Revision, xmlAttr(netPath), xmlAttr(routes), xmlAttr(strings.Join(additional, ",")),
+		s.beginS, s.endS, s.stepLen, sc.Sim.TeleportS, sc.Sim.Seed)
+	if err := os.WriteFile(filepath.Join(s.dir, "run.sumocfg"), []byte(cfg), 0o644); err != nil {
+		return err
+	}
+
+	// Vehicle types for the renderer.
+	s.names, s.keys, s.typeIdx = &live.NameTable{}, map[string]int{}, map[string]int{}
+	for i, t := range demand.Types {
+		s.types = append(s.types, live.VehicleType{ID: t.ID, Class: t.Class, Length: t.Length, Width: t.Width})
+		s.typeIdx[t.ID] = i
+	}
+
+	port, err := freePort()
+	if err != nil {
+		return err
+	}
+	s.proc, err = m.Tools.Start("sumo", []string{"-c", "run.sumocfg", "--remote-port", fmt.Sprint(port), "--num-clients", "1"}, s.dir, filepath.Join(s.dir, "sumo.log"))
+	if err != nil {
+		return fmt.Errorf("start SUMO: %w", err)
+	}
+	fail := func(err error) error {
+		if s.conn != nil {
+			s.conn.Abort()
+		}
+		s.proc.Kill()
+		s.proc.Wait(5 * time.Second)
+		if tail := sumotools.Tail(filepath.Join(s.dir, "sumo.log"), 1500); tail != "" {
+			return fmt.Errorf("%w\nSUMO: %s", err, tail)
+		}
+		return err
+	}
+	dctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	go func() {
+		select {
+		case <-s.proc.Done():
+			cancel() // SUMO exited before accepting the connection
+		case <-dctx.Done():
+		}
+	}()
+	if s.conn, err = traci.Dial(dctx, fmt.Sprintf("127.0.0.1:%d", port)); err != nil {
+		return fail(fmt.Errorf("SUMO did not accept the control connection: %w", err))
+	}
+	api, ver, err := s.conn.Version()
+	if err != nil {
+		return fail(err)
+	}
+	if api != traci.APIVersion {
+		return fail(fmt.Errorf("SUMO %s speaks TraCI version %d; this release needs %d", ver, api, traci.APIVersion))
+	}
+	if err := s.subscribe(); err != nil {
+		return fail(fmt.Errorf("subscribe: %w", err))
+	}
+	if err := s.createControllers(); err != nil {
+		return fail(err)
+	}
+
+	// Manifest.
+	manifest := Manifest{
+		RunID: s.run.ID, NetworkID: n.ID, NetworkName: n.Name, VersionNumber: v.Number, VersionFiles: v.Files,
+		ScenarioID: sc.ID, ScenarioRevision: sc.Revision, Scenario: sc, DemandFiles: map[string]string{},
+		Seed: sc.Sim.Seed, SUMOVersion: m.Tools.Version(), ServiceVersion: m.Version, Control: map[string]string{},
+		StartedAt: time.Now().UTC(), CreatedBy: s.actor,
+	}
+	if sum, _, err := osm.Hash(routes); err == nil {
+		manifest.DemandFiles[sc.Demand.RoutesFile] = sum
+	}
+	for tl := range s.ctrls {
+		manifest.Control[tl] = "fixed_time (virtual controller, plan scheduler)"
+	}
+	for tl, why := range s.native {
+		manifest.Control[tl] = "sumo_native: " + why
+	}
+	writeJSON(filepath.Join(s.dir, "run.json"), manifest)
+	raw, _ := jsonRaw(manifest)
+	s.run.Manifest = raw
+	now := time.Now().UTC()
+	s.run.State, s.run.StartedAt, s.run.PID = model.RunRunning, &now, s.proc.PID()
+	if err := m.Store.SaveRun(ctx, s.run); err != nil {
+		return fail(err)
+	}
+	s.simTime = float64(s.beginS)
+	s.started = time.Now()
+	s.lastViewer.Store(time.Now().UnixNano())
+	s.event("started", fmt.Sprintf("Started %s (%d controlled intersections, %d running SUMO's own program)", sc.Name, len(s.ctrls), len(s.native)), s.actor)
+	return nil
+}
+
+func (s *Session) subscribe() error {
+	c := s.conn
+	if _, err := c.Subscribe(traci.DomSim, "", []byte{traci.VarTime, traci.VarDepartedVehiclesNumber, traci.VarArrivedVehiclesNumber,
+		traci.VarTeleportStartingVehiclesNb, traci.VarMinExpectedVehicles, traci.VarLoadedVehiclesNumber, traci.VarCollidingVehiclesNumber}); err != nil {
+		return err
+	}
+	// One context subscription around a central junction returns every
+	// vehicle each step.
+	b := s.net.ConvBoundary
+	cx, cy := (b[0]+b[2])/2, (b[1]+b[3])/2
+	best, bestD := "", math.Inf(1)
+	for id, j := range s.net.Junctions {
+		if j.Type == "internal" {
+			continue
+		}
+		if d := math.Hypot(j.X-cx, j.Y-cy); d < bestD {
+			best, bestD = id, d
+		}
+	}
+	if best == "" {
+		return errors.New("network has no junctions")
+	}
+	radius := math.Hypot(b[2]-b[0], b[3]-b[1]) + bestD + 500
+	if _, err := c.SubscribeContext(traci.DomJunction, best, traci.DomVehicle, radius,
+		[]byte{traci.VarPosition, traci.VarAngle, traci.VarSpeed, traci.VarType, traci.VarRoadID, traci.VarSignals}); err != nil {
+		return err
+	}
+	s.detByID = map[string]*detector{}
+	for _, in := range s.inters {
+		for _, d := range in.Detectors {
+			det := &detector{Detector: d, tl: in.TLID, interDev: in.DeviceName, ids: map[string]bool{}}
+			var err error
+			switch d.Type {
+			case "e1":
+				_, err = c.Subscribe(traci.DomInductionLoop, d.ID, []byte{traci.LastStepVehicleIDList, traci.LastStepOccupancy, traci.LastStepMeanSpeed})
+			case "e2":
+				_, err = c.Subscribe(traci.DomLaneArea, d.ID, []byte{traci.LastStepOccupancy, traci.LastStepHaltingNumber, traci.LastStepMeanSpeed})
+			default:
+				continue
+			}
+			if err != nil {
+				return fmt.Errorf("detector %s: %w", d.ID, err)
+			}
+			s.detectors = append(s.detectors, det)
+			s.detByID[d.ID] = det
+		}
+	}
+	return nil
+}
+
+func (s *Session) createControllers() error {
+	s.ctrls, s.native, s.nativeState = map[string]*signal.Controller{}, map[string]string{}, map[string]string{}
+	var base time.Time
+	if s.scenario.Date != "" {
+		base, _ = time.Parse("2006-01-02", s.scenario.Date)
+	}
+	cal := signal.NewCalendar(model.Profiles[s.network.Region].Holidays)
+	var initial []traci.SetCommand
+	for i := range s.inters {
+		in := &s.inters[i]
+		if !in.Controllable {
+			s.native[in.TLID] = in.ConversionError
+			continue
+		}
+		sched, err := signal.NewScheduler(in.Schedule, base, s.scenario.DayType, cal)
+		if err != nil {
+			s.native[in.TLID] = err.Error()
+			continue
+		}
+		ctrl, err := signal.NewController(in, signal.ResolveTiming(s.scenario.Timing, in.Timing), sched, float64(s.beginS))
+		if err != nil {
+			s.native[in.TLID] = err.Error()
+			continue
+		}
+		s.ctrls[in.TLID] = ctrl
+		initial = append(initial, traci.SetString(traci.DomTrafficLight, traci.TLRedYellowGreenState, in.TLID, ctrl.State()))
+	}
+	for tl := range s.native {
+		if _, err := s.conn.Subscribe(traci.DomTrafficLight, tl, []byte{traci.TLRedYellowGreenState}); err != nil {
+			return err
+		}
+	}
+	return s.conn.Batch(initial)
+}
+
+// loop runs until the scenario ends, the user stops it, or SUMO fails.
+func (s *Session) loop() {
+	defer close(s.done)
+	wallRef, simRef := time.Now(), s.simTime
+	rtfWall, rtfSim := time.Now(), s.simTime
+	s.publishFrame(true)
+	for {
+		// Idle handling (SIM-05).
+		if s.viewers.Load() == 0 {
+			idle := time.Since(time.Unix(0, s.lastViewer.Load()))
+			if idle > s.m.IdleStop {
+				s.event("idle_stop", "Stopped after having no viewers for "+s.m.IdleStop.String(), "")
+				s.finish(model.RunCompleted, "")
+				return
+			}
+			if !s.paused && idle > s.m.IdlePause {
+				s.paused = true
+				s.setState(model.RunPaused)
+				s.event("idle_pause", "Paused after having no viewers for "+s.m.IdlePause.String(), "")
+				s.publishFrame(true)
+			}
+		}
+		if s.paused {
+			select {
+			case c := <-s.cmds:
+				if s.handle(c, &wallRef, &simRef) {
+					return
+				}
+			case <-time.After(30 * time.Second):
+			case <-s.proc.Done():
+				s.finish(model.RunFailed, "SUMO exited unexpectedly: "+sumotools.Tail(filepath.Join(s.dir, "sumo.log"), 1500))
+				return
+			}
+			continue
+		}
+		// Pace to the requested speed, staying responsive to commands.
+		if s.speed > 0 {
+			target := wallRef.Add(time.Duration((s.simTime + s.stepLen - simRef) / s.speed * float64(time.Second)))
+			if wait := time.Until(target); wait > 0 {
+				select {
+				case c := <-s.cmds:
+					if s.handle(c, &wallRef, &simRef) {
+						return
+					}
+					continue
+				case <-time.After(wait):
+				}
+			} else if wait < -2*time.Second {
+				// Running behind (SUMO slower than requested): re-anchor.
+				wallRef, simRef = time.Now(), s.simTime
+			}
+		} else {
+			select {
+			case c := <-s.cmds:
+				if s.handle(c, &wallRef, &simRef) {
+					return
+				}
+				continue
+			default:
+			}
+		}
+		if err := s.step(); err != nil {
+			s.finish(model.RunFailed, s.failureReason(err))
+			return
+		}
+		if el := time.Since(rtfWall); el >= time.Second {
+			s.rtf = (s.simTime - rtfSim) / el.Seconds()
+			rtfWall, rtfSim = time.Now(), s.simTime
+		}
+		s.publishFrame(false)
+		s.maybePublishRTDB(false)
+		if s.simTime >= float64(s.endS)-1e-6 {
+			s.finish(model.RunCompleted, "")
+			return
+		}
+	}
+}
+
+func (s *Session) failureReason(err error) string {
+	select {
+	case <-s.proc.Done():
+		return "SUMO exited unexpectedly: " + sumotools.Tail(filepath.Join(s.dir, "sumo.log"), 1500)
+	case <-time.After(2 * time.Second):
+	}
+	return "Simulation control failed: " + err.Error()
+}
+
+// handle applies a command; it returns true when the session has ended.
+func (s *Session) handle(c command, wallRef *time.Time, simRef *float64) bool {
+	reply := func() {
+		if c.reply != nil {
+			c.reply <- s.status()
+		}
+	}
+	switch c.action {
+	case "pause":
+		if !s.paused {
+			s.paused = true
+			s.setState(model.RunPaused)
+			s.event("paused", "Paused", c.actor)
+			s.publishFrame(true)
+		}
+	case "resume":
+		if s.paused {
+			s.paused = false
+			s.setState(model.RunRunning)
+			s.event("resumed", "Resumed", c.actor)
+			*wallRef, *simRef = time.Now(), s.simTime
+		}
+	case "step":
+		if !s.paused {
+			s.paused = true
+			s.setState(model.RunPaused)
+		}
+		n := int(math.Ceil(s.scenario.Sim.ControlIntervalS/s.stepLen - 1e-9))
+		for i := 0; i < n && s.simTime < float64(s.endS)-1e-6; i++ {
+			if err := s.step(); err != nil {
+				s.finish(model.RunFailed, s.failureReason(err))
+				reply()
+				return true
+			}
+		}
+		s.publishFrame(true)
+		if s.simTime >= float64(s.endS)-1e-6 {
+			s.finish(model.RunCompleted, "")
+			reply()
+			return true
+		}
+	case "speed":
+		s.speed = c.value
+		*wallRef, *simRef = time.Now(), s.simTime
+		label := "as fast as possible"
+		if c.value > 0 {
+			label = fmt.Sprintf("%g×", c.value)
+		}
+		s.event("speed", "Speed set to "+label, c.actor)
+	case "stop":
+		s.event("stopped", "Stopped by user", c.actor)
+		s.finish(model.RunCompleted, "")
+		reply()
+		return true
+	case "shutdown":
+		s.finish(model.RunInterrupted, "The service stopped while this run was active.")
+		return true
+	}
+	reply()
+	return false
+}
+
+func (s *Session) setState(state string) {
+	s.run.State = state
+	if err := s.m.Store.SaveRun(context.Background(), s.run); err != nil {
+		s.m.Log.Warn("save run state", "err", err)
+	}
+}
+
+// step advances SUMO by one step and processes subscription results.
+func (s *Session) step() error {
+	t0 := time.Now()
+	res, err := s.conn.Step(0)
+	if err != nil {
+		return err
+	}
+	vehicles := s.vehicles[:0]
+	for _, r := range res {
+		if r.Context {
+			for _, o := range r.Objects {
+				vehicles = append(vehicles, s.vehicle(o))
+			}
+			continue
+		}
+		switch r.Response {
+		case traci.CmdSubscribe(traci.DomSim) + 0x10:
+			for _, v := range r.Vars {
+				if !v.OK {
+					continue
+				}
+				switch v.ID {
+				case traci.VarTime:
+					s.simTime = v.Value.Double
+				case traci.VarDepartedVehiclesNumber:
+					s.inserted += int(v.Value.Int)
+				case traci.VarArrivedVehiclesNumber:
+					s.arrived += int(v.Value.Int)
+				case traci.VarTeleportStartingVehiclesNb:
+					s.teleports += int(v.Value.Int)
+				case traci.VarLoadedVehiclesNumber:
+					s.loaded += int(v.Value.Int)
+				case traci.VarCollidingVehiclesNumber:
+					s.collided += int(v.Value.Int)
+				case traci.VarMinExpectedVehicles:
+					s.waiting = int(v.Value.Int) // corrected below with the running count
+				}
+			}
+		case traci.CmdSubscribe(traci.DomTrafficLight) + 0x10:
+			for _, v := range r.Vars {
+				if v.OK && v.ID == traci.TLRedYellowGreenState {
+					s.nativeState[r.ObjectID] = v.Value.Str
+				}
+			}
+		case traci.CmdSubscribe(traci.DomInductionLoop) + 0x10, traci.CmdSubscribe(traci.DomLaneArea) + 0x10:
+			if d := s.detByID[r.ObjectID]; d != nil {
+				s.detectorStep(d, r.Vars)
+			}
+		}
+	}
+	s.vehicles = vehicles
+	s.running = len(vehicles)
+	if s.waiting -= s.running; s.waiting < 0 {
+		s.waiting = 0
+	}
+	// Signals for the next step.
+	var cmds []traci.SetCommand
+	for tl, c := range s.ctrls {
+		if state, changed := c.Advance(s.simTime); changed {
+			cmds = append(cmds, traci.SetString(traci.DomTrafficLight, traci.TLRedYellowGreenState, tl, state))
+		}
+	}
+	if err := s.conn.Batch(cmds); err != nil {
+		return err
+	}
+	ms := float64(time.Since(t0).Microseconds()) / 1000
+	if s.stepMS == 0 {
+		s.stepMS = ms
+	} else {
+		s.stepMS = 0.95*s.stepMS + 0.05*ms
+	}
+	return nil
+}
+
+func (s *Session) vehicle(o traci.ContextObject) live.Vehicle {
+	key, ok := s.keys[o.ID]
+	var typ int
+	if len(o.Vars) > 3 && o.Vars[3].OK {
+		typ = s.typeIdx[o.Vars[3].Value.Str]
+	}
+	if !ok {
+		key = s.names.Add(o.ID, typ)
+		s.keys[o.ID] = key
+	}
+	v := live.Vehicle{Key: key, Type: typ, Edge: -1}
+	if len(o.Vars) < 6 {
+		return v
+	}
+	if p := o.Vars[0]; p.OK {
+		ll := s.net.LonLat(sumonet.Point{X: p.Value.X, Y: p.Value.Y})
+		v.Lon, v.Lat = ll.Lon, ll.Lat
+	}
+	if a := o.Vars[1]; a.OK {
+		v.Heading = a.Value.Double
+	}
+	if sp := o.Vars[2]; sp.OK {
+		v.Speed = math.Max(sp.Value.Double, 0)
+	}
+	if e := o.Vars[4]; e.OK {
+		if i, ok := s.edgeIdx[e.Value.Str]; ok {
+			v.Edge = i
+		}
+	}
+	if sig := o.Vars[5]; sig.OK {
+		if sig.Value.Int&traci.SignalBrakeLight != 0 {
+			v.Flags |= live.FlagBraking
+		}
+		if sig.Value.Int&traci.SignalEmergencyBlue != 0 {
+			v.Flags |= live.FlagEmergency
+		}
+	}
+	if v.Speed < 0.1 {
+		v.Flags |= live.FlagStopped
+	}
+	return v
+}
+
+func (s *Session) detectorStep(d *detector, vars []traci.VarValue) {
+	d.steps++
+	for _, v := range vars {
+		if !v.OK {
+			continue
+		}
+		switch v.ID {
+		case traci.LastStepVehicleIDList:
+			now := make(map[string]bool, len(v.Value.Strs))
+			for _, id := range v.Value.Strs {
+				now[id] = true
+				if !d.ids[id] {
+					d.count++
+				}
+			}
+			d.ids = now
+		case traci.LastStepOccupancy:
+			d.occSum += v.Value.Double
+		case traci.LastStepMeanSpeed:
+			if v.Value.Double >= 0 {
+				d.speedSum += v.Value.Double
+				d.speedN++
+			}
+		case traci.LastStepHaltingNumber:
+			d.halting = int(v.Value.Int)
+		}
+	}
+}
+
+func (s *Session) status() live.Status {
+	s.statusMu.Lock()
+	defer s.statusMu.Unlock()
+	return s.lastStatus
+}
+
+func (s *Session) buildStatus() live.Status {
+	state := model.RunRunning
+	if s.paused {
+		state = model.RunPaused
+	}
+	if s.run.State != model.RunRunning && s.run.State != model.RunPaused {
+		state = s.run.State
+	}
+	meanSpeed := 0.0
+	for _, v := range s.vehicles {
+		meanSpeed += v.Speed
+	}
+	if len(s.vehicles) > 0 {
+		meanSpeed = meanSpeed / float64(len(s.vehicles)) * 3.6
+	}
+	st := live.Status{
+		RunID: s.run.ID, NetworkID: s.run.NetworkID, ScenarioID: s.run.ScenarioID, State: state, SimTime: s.simTime,
+		BeginS: s.beginS, MeasureS: s.measureS, EndS: s.endS, Speed: s.speed, RealTime: round2(s.rtf),
+		Running: s.running, Inserted: s.inserted, Arrived: s.arrived, Waiting: s.waiting, Teleports: s.teleports,
+		MeanSpeedKMH: round2(meanSpeed), StepMS: round2(s.stepMS), Viewers: int(s.viewers.Load()), Error: s.run.Error,
+	}
+	s.statusMu.Lock()
+	s.lastStatus = st
+	s.statusMu.Unlock()
+	return st
+}
+
+func (s *Session) signals() map[string]live.Signal {
+	out := make(map[string]live.Signal, len(s.ctrls)+len(s.native))
+	for tl, c := range s.ctrls {
+		st := c.Status()
+		out[tl] = live.Signal{State: st.State, Stage: st.Stage, StageElapsed: round2(st.StageElapsed), Plan: st.Plan, Mode: st.Mode, CycleS: st.CycleS, CycleSecond: round2(st.CycleSecond)}
+	}
+	for tl := range s.native {
+		out[tl] = live.Signal{State: s.nativeState[tl], Mode: "native"}
+	}
+	return out
+}
+
+// publishFrame publishes a snapshot at most StreamHz times per wall second.
+func (s *Session) publishFrame(force bool) {
+	hz := s.m.StreamHz
+	if hz <= 0 {
+		hz = 4
+	}
+	if !force && time.Since(s.lastFrame) < time.Second/time.Duration(hz) {
+		return
+	}
+	s.lastFrame = time.Now()
+	s.seq++
+	vs := make([]live.Vehicle, len(s.vehicles))
+	copy(vs, s.vehicles)
+	type agg struct {
+		n, halt int
+		v       float64
+	}
+	byEdge := map[int]*agg{}
+	for _, v := range vs {
+		if v.Edge < 0 {
+			continue
+		}
+		a := byEdge[v.Edge]
+		if a == nil {
+			a = &agg{}
+			byEdge[v.Edge] = a
+		}
+		a.n++
+		a.v += v.Speed
+		if v.Speed < 0.1 {
+			a.halt++
+		}
+	}
+	links := make([]live.Link, 0, len(byEdge))
+	for e, a := range byEdge {
+		links = append(links, live.Link{Edge: e, Ratio: a.v / float64(a.n) / s.edgeVmax[e], Count: a.n, Halting: a.halt})
+	}
+	sort.Slice(links, func(i, j int) bool { return links[i].Edge < links[j].Edge })
+	s.m.Hub.Publish(s.run.ID, &live.Frame{
+		Seq: s.seq, SimTime: s.simTime, Vehicles: vs, Names: s.names, Types: s.types,
+		Signals: s.signals(), Links: links, Status: s.buildStatus(),
+	})
+}
+
+// maybePublishRTDB writes live state to XACT every 15 s of wall time when
+// this run holds the network's live binding (XI-03, XI-07).
+func (s *Session) maybePublishRTDB(final bool) {
+	if s.m.Publisher == nil || !s.m.holdsBinding(s.network.ID, s.run.ID) {
+		return
+	}
+	if !final && time.Since(s.lastRTDB) < 15*time.Second {
+		return
+	}
+	if !s.rtdbBusy.CompareAndSwap(false, true) {
+		return
+	}
+	s.lastRTDB = time.Now()
+	interval := math.Max(s.simTime-s.rtdbSimFrom, s.stepLen)
+	s.rtdbSimFrom = s.simTime
+	devices := s.rtdbDevices(interval, final)
+	go func() {
+		defer s.rtdbBusy.Store(false)
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		for _, d := range devices {
+			if err := s.m.Publisher.PublishDevice(ctx, d.path, d.name, d.groups); err != nil {
+				s.m.Log.Warn("RTDB publish failed", "device", d.path+"."+d.name, "err", err)
+				return
+			}
+		}
+	}()
+}
+
+type rtdbDevice struct {
+	path, name string
+	groups     map[string]map[string]any
+}
+
+func (s *Session) rtdbDevices(intervalS float64, final bool) []rtdbDevice {
+	base := "TRAFFIC." + s.network.DeviceName
+	st := s.buildStatus()
+	state := st.State
+	if final {
+		state = "idle"
+	}
+	out := []rtdbDevice{{base, "STATUS", map[string]map[string]any{
+		"status": {"mode": "simulation", "state": state, "run_id": s.run.ID, "scenario": s.scenario.Name,
+			"sim_time_s": round2(s.simTime), "sim_clock": clock(s.simTime), "real_time_factor": st.RealTime},
+		"kpi": {"vehicles_running": st.Running, "vehicles_inserted": st.Inserted, "vehicles_arrived": st.Arrived,
+			"vehicles_waiting": st.Waiting, "teleports": st.Teleports, "mean_speed_kmh": st.MeanSpeedKMH},
+	}}}
+	queue := map[string]int{}
+	flow := map[string]float64{}
+	for _, d := range s.detectors {
+		hours := intervalS / 3600
+		if d.steps > 0 {
+			d.lastFlow = float64(d.count) / hours
+			d.lastOcc = d.occSum / float64(d.steps)
+			if d.speedN > 0 {
+				d.lastSpeed = d.speedSum / float64(d.speedN) * 3.6
+			} else {
+				d.lastSpeed = 0
+			}
+		}
+		if d.Purpose == "stop_line" {
+			queue[d.tl] += d.halting
+		} else {
+			flow[d.tl] += d.lastFlow
+		}
+		data := map[string]any{"flow_vph": math.Round(d.lastFlow), "occupancy_pct": round2(d.lastOcc), "speed_kmh": round2(d.lastSpeed), "count": d.count}
+		if d.Type == "e2" {
+			data["queue_veh"] = d.halting
+		}
+		out = append(out, rtdbDevice{base + ".DETECTORS", d.Name, map[string]map[string]any{
+			"meta":   {"lat": d.Lat, "lon": d.Lon, "lane": d.Lane, "purpose": d.Purpose, "intersection": d.interDev, "type": d.Type},
+			"data":   data,
+			"status": {"fault": false, "source": "simulation"},
+		}})
+		d.count, d.occSum, d.speedSum, d.speedN, d.steps = 0, 0, 0, 0, 0
+	}
+	sigs := s.signals()
+	for _, in := range s.inters {
+		sg := sigs[in.TLID]
+		controller := "fixed_time"
+		if _, ok := s.native[in.TLID]; ok {
+			controller = "sumo_native"
+		}
+		out = append(out, rtdbDevice{base + ".INTERSECTIONS", in.DeviceName, map[string]map[string]any{
+			"meta":   {"lat": in.Lat, "lon": in.Lon, "name": in.Name, "junction_id": in.TLID, "external_ref": in.ExternalRef, "verified": in.Verified},
+			"signal": {"stage": sg.Stage, "stage_elapsed_s": round2(sg.StageElapsed), "plan": sg.Plan, "cycle_s": sg.CycleS, "controller": controller, "mode": sg.Mode, "state": sg.State},
+			"kpi":    {"queue_veh": queue[in.TLID], "flow_vph": math.Round(flow[in.TLID])},
+		}})
+	}
+	return out
+}
+
+// finish ends the run, collects results and releases resources.
+func (s *Session) finish(state, reason string) {
+	m := s.m
+	if s.conn != nil {
+		if state == model.RunFailed {
+			s.conn.Abort()
+		} else if err := s.conn.Close(); err != nil && state != model.RunFailed {
+			m.Log.Warn("closing TraCI", "run", s.run.ID, "err", err)
+		}
+	}
+	if s.proc != nil {
+		if err := s.proc.Wait(60 * time.Second); err != nil && state != model.RunFailed {
+			m.Log.Warn("SUMO exit", "run", s.run.ID, "err", err)
+		}
+	}
+	trips, partial, terr := kpi.ReadTripinfo(filepath.Join(s.dir, "outputs", "tripinfo.xml.gz"))
+	stats, serr := kpi.ReadStatistics(filepath.Join(s.dir, "outputs", "statistics.xml"))
+	if serr != nil {
+		// Fall back to live counters when SUMO wrote no statistics (failure).
+		stats = kpi.Statistics{Loaded: s.loaded, Inserted: s.inserted, Running: s.running, Waiting: s.waiting, Teleports: s.teleports, Collisions: s.collided}
+		partial = true
+	}
+	measureTo := int(math.Min(float64(s.endS), s.simTime))
+	summary := kpi.Summarise(trips, stats, s.measureS, measureTo)
+	summary.Partial = partial || terr != nil || state != model.RunCompleted || s.simTime < float64(s.endS)-1e-6
+	summary.SimulatedS = math.Round(s.simTime - float64(s.beginS))
+	summary.WallS = math.Round(time.Since(s.started).Seconds()*10) / 10
+	if summary.WallS > 0 {
+		summary.MeanRealTime = round2(summary.SimulatedS / summary.WallS)
+	}
+	if s.simTime < float64(s.measureS) {
+		summary.DataQualityNotes = append(summary.DataQualityNotes, "The run ended during warm-up, so no trips were measured.")
+	}
+	now := time.Now().UTC()
+	s.run.State, s.run.Summary, s.run.EndedAt, s.run.PID = state, &summary, &now, 0
+	if reason != "" {
+		s.run.Error = reason
+	}
+	var manifest Manifest
+	if err := jsonUnmarshal(s.run.Manifest, &manifest); err == nil {
+		manifest.EndedAt = &now
+		writeJSON(filepath.Join(s.dir, "run.json"), manifest)
+		s.run.Manifest, _ = jsonRaw(manifest)
+	}
+	if err := m.Store.SaveRun(context.Background(), s.run); err != nil {
+		m.Log.Error("save finished run", "run", s.run.ID, "err", err)
+	}
+	switch state {
+	case model.RunCompleted:
+		s.event("completed", fmt.Sprintf("Run finished at %s: %d trips measured, mean delay %.0f s", clock(s.simTime), summary.Trips, summary.MeanDelayS), "")
+	case model.RunFailed:
+		s.event("failed", reason, "")
+		m.Log.Warn("run failed", "run", s.run.ID, "reason", reason)
+	case model.RunInterrupted:
+		s.event("interrupted", reason, "")
+	}
+	m.Store.Audit(context.Background(), s.run.Tenant, s.run.Scope, s.actor, "run", s.run.ID, state, reason)
+	s.maybePublishRTDB(true)
+	s.publishFrame(true)
+	m.Hub.End(s.run.ID, m.Hub.Latest(s.run.ID))
+}
+
+func round2(v float64) float64 { return math.Round(v*100) / 100 }
+
+func clock(t float64) string {
+	sec := int(t) % 86400
+	return fmt.Sprintf("%02d:%02d:%02d", sec/3600, sec%3600/60, sec%60)
+}
+
+func xmlAttr(s string) string {
+	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;").Replace(s)
+}

@@ -1,0 +1,69 @@
+<!doctype html>
+<!-- Development harness: hosts the traffic-studio widget without XACT. It is
+     served only when TRAFFIC_DEV_MODE=true (development environment, loopback
+     listener). window.XACT below is a stand-in for XACT's plugin bridge. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Traffic Studio – development harness</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --widget-bg:#ffffff; --content-text:#0f172a; --border-color:#cbd5e1; --accent-color:#2563eb; --accent-text:#ffffff;
+          --widget-header-bg:#f1f5f9; --widget-header-text:#0f172a; --input-bg:#ffffff; --error-color:#b91c1c; --sidebar-hover:#e2e8f0; --footer-text:#64748b; }
+  [data-theme=dark] { --widget-bg:#0f172a; --content-text:#e2e8f0; --border-color:#334155; --accent-color:#3b82f6; --widget-header-bg:#1e293b;
+          --widget-header-text:#e2e8f0; --input-bg:#1e293b; --error-color:#f87171; --sidebar-hover:#334155; --footer-text:#94a3b8; }
+  html, body { margin:0; height:100%; background:var(--widget-bg); font-family:system-ui,sans-serif; }
+  header { display:flex; gap:12px; align-items:center; padding:6px 12px; background:#1e293b; color:#e2e8f0; font-size:13px; }
+  header b { color:#fbbf24; } header button { font:inherit; }
+  #host { position:absolute; top:34px; left:0; right:0; bottom:0; }
+  traffic-studio { height:100%; }
+</style>
+</head>
+<body>
+<header><b>DEVELOPMENT HARNESS</b><span>Requests bypass XACT authorization. Never expose this service like this.</span>
+  <span style="flex:1"></span><button id="theme">Toggle dark theme</button></header>
+<div id="host"></div>
+<script>
+(function () {
+  const base = location.pathname.replace(/\/dev\/.*$/, '');   // "/traffic"
+  const all = { view: true, operate: true, engineer: true, admin: true };
+  function loadScript(src) { return new Promise((ok, fail) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => fail(new Error('could not load ' + src)); document.head.appendChild(s); }); }
+  function loadCSS(href) { return new Promise(ok => { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = href; l.onload = ok; l.onerror = ok; document.head.appendChild(l); }); }
+  let leaflet;
+  window.XACT = {
+    applications: {
+      async session() { return { application_id: 'traffic', permissions: all }; },
+      async request(app, op, payload, opts = {}) {
+        const res = await fetch(`${base}/dev/request/${op}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ request_id: opts.requestId || crypto.randomUUID(), payload }) });
+        const body = await res.json();
+        if (!body.ok) throw new Error(body.error?.message || 'Request failed');
+        return body;
+      },
+      fetch(app, path, init = {}) {
+        const headers = new Headers(init.headers || {}); headers.set('Authorization', 'Bearer dev');
+        return fetch(base + path, { ...init, headers });
+      },
+      proxyUrl(app, path) { return (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + base + path; },
+    },
+    loadLeaflet() {
+      return leaflet ??= (async () => {
+        try { await loadCSS(`${base}/dev/leaflet/leaflet.css`); await loadScript(`${base}/dev/leaflet/leaflet.js`); }
+        catch { await loadCSS('https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'); await loadScript('https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'); }
+      })();
+    },
+    async getOrganisationArea() { return null; },
+    registerWidget(meta, klass) {
+      customElements.define(meta.type, klass);
+      const el = document.createElement(meta.type);
+      document.getElementById('host').appendChild(el);
+    },
+  };
+  document.getElementById('theme').onclick = () => {
+    const d = document.documentElement; d.dataset.theme = d.dataset.theme === 'dark' ? '' : 'dark';
+  };
+  loadScript(`${base}/dev/traffic-studio.js`).catch(e => { document.getElementById('host').textContent = e.message; });
+})();
+</script>
+</body>
+</html>

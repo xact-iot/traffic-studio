@@ -1,0 +1,554 @@
+// Package model holds the domain types shared by the store, importer,
+// signal engine, sessions and API. Field names follow the feature spec.
+package model
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"traffic-studio/internal/geo"
+)
+
+// Area is the imported region: a bounding box or a polygon ring (lon/lat).
+type Area struct {
+	Type string       `json:"type"` // "bbox" or "polygon"
+	Ring []geo.LonLat `json:"ring"` // closed ring, first point repeated last
+}
+
+func (a Area) MarshalJSON() ([]byte, error) {
+	coords := make([][2]float64, len(a.Ring))
+	for i, p := range a.Ring {
+		coords[i] = [2]float64{p.Lon, p.Lat}
+	}
+	return json.Marshal(struct {
+		Type        string       `json:"type"`
+		Coordinates [][2]float64 `json:"coordinates"`
+	}{a.Type, coords})
+}
+
+func (a *Area) UnmarshalJSON(b []byte) error {
+	var raw struct {
+		Type        string       `json:"type"`
+		Coordinates [][2]float64 `json:"coordinates"`
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	a.Type = raw.Type
+	a.Ring = make([]geo.LonLat, len(raw.Coordinates))
+	for i, c := range raw.Coordinates {
+		a.Ring[i] = geo.LonLat{Lon: c[0], Lat: c[1]}
+	}
+	return nil
+}
+
+// Normalize validates the area and closes its ring.
+func (a *Area) Normalize() error {
+	switch a.Type {
+	case "bbox":
+		if len(a.Ring) < 2 {
+			return errors.New("bbox needs two corners")
+		}
+		b := geo.BoundsOf(a.Ring)
+		if !b.Valid() {
+			return errors.New("invalid bounding box")
+		}
+		a.Ring = b.Polygon()
+	case "polygon":
+		if len(a.Ring) < 3 {
+			return errors.New("polygon needs at least three points")
+		}
+		if len(a.Ring) > 500 {
+			return errors.New("polygon has too many points (max 500)")
+		}
+		if a.Ring[0] != a.Ring[len(a.Ring)-1] {
+			a.Ring = append(a.Ring, a.Ring[0])
+		}
+		for _, p := range a.Ring {
+			if p.Lon < -180 || p.Lon > 180 || p.Lat < -90 || p.Lat > 90 {
+				return errors.New("polygon point out of range")
+			}
+		}
+		if geo.SelfIntersects(a.Ring) {
+			return errors.New("polygon edges cross each other")
+		}
+	default:
+		return errors.New("area type must be bbox or polygon")
+	}
+	return nil
+}
+
+func (a Area) BBox() geo.BBox { return geo.BoundsOf(a.Ring) }
+func (a Area) KM2() float64   { return geo.AreaKM2(a.Ring) }
+
+// TimingDefaults are scenario-level signal timing settings (SCN-09). A value
+// set explicitly on an intersection overrides them.
+type TimingDefaults struct {
+	AmberS             float64 `json:"amber_s"`
+	AllRedMinS         float64 `json:"all_red_min_s"`
+	RedAmberS          float64 `json:"red_amber_s"` // 0 where red-amber is not used
+	MinGreenS          float64 `json:"min_green_s"`
+	PedWalkMinS        float64 `json:"ped_walk_min_s"`
+	PedClearanceMinS   float64 `json:"ped_clearance_min_s"`
+	PedWalkingSpeedMPS float64 `json:"ped_walking_speed_mps"`
+}
+
+func (t TimingDefaults) Validate() error {
+	switch {
+	case t.AmberS < 2 || t.AmberS > 8:
+		return errors.New("amber must be between 2 and 8 s")
+	case t.AllRedMinS < 0 || t.AllRedMinS > 10:
+		return errors.New("minimum all-red must be between 0 and 10 s")
+	case t.RedAmberS < 0 || t.RedAmberS > 3:
+		return errors.New("red-amber must be between 0 and 3 s")
+	case t.MinGreenS < 1 || t.MinGreenS > 30:
+		return errors.New("minimum green must be between 1 and 30 s")
+	case t.PedWalkMinS < 0 || t.PedWalkMinS > 30:
+		return errors.New("minimum pedestrian walk must be between 0 and 30 s")
+	case t.PedClearanceMinS < 0 || t.PedClearanceMinS > 60:
+		return errors.New("minimum pedestrian clearance must be between 0 and 60 s")
+	case t.PedWalkingSpeedMPS < 0.5 || t.PedWalkingSpeedMPS > 2:
+		return errors.New("pedestrian walking speed must be between 0.5 and 2 m/s")
+	}
+	return nil
+}
+
+// RegionProfile seeds new networks and scenarios (SIG-07, SIG-08).
+type RegionProfile struct {
+	ID          string         `json:"id"`
+	Name        string         `json:"name"`
+	DrivingSide string         `json:"driving_side"`
+	Units       string         `json:"units"`
+	TimeZone    string         `json:"time_zone"`
+	Holidays    string         `json:"holidays"` // calendar ID
+	Timing      TimingDefaults `json:"timing"`
+	Verified    bool           `json:"verified"`
+	Note        string         `json:"note,omitempty"`
+}
+
+// Profiles available in P1. South Africa uses the defaults the user supplied
+// (amber 4 s, all-red minimum 1 s, pedestrian walk minimum 1 s, pedestrian
+// clearance minimum 5 s). Minimum green 5 s is this project's own default.
+var Profiles = map[string]RegionProfile{
+	"za": {
+		ID: "za", Name: "South Africa", DrivingSide: "left", Units: "metric", TimeZone: "Africa/Johannesburg", Holidays: "za",
+		Timing: TimingDefaults{AmberS: 4, AllRedMinS: 1, MinGreenS: 5, PedWalkMinS: 1, PedClearanceMinS: 5, PedWalkingSpeedMPS: 1.2},
+		Note:   "Defaults can be refined per scenario, for example against SARTSM Volume 3.",
+	},
+}
+
+// DefaultProfileID is used when no other profile applies.
+const DefaultProfileID = "za"
+
+// Network is a named area with its road model (spec §3.1).
+type Network struct {
+	ID                string    `json:"id"`
+	Tenant            string    `json:"-"`
+	Scope             string    `json:"-"`
+	Name              string    `json:"name"`
+	Description       string    `json:"description"`
+	DeviceName        string    `json:"device_name"`
+	Revision          int64     `json:"revision"`
+	Area              Area      `json:"area"`
+	AreaKM2           float64   `json:"area_km2"`
+	DrivingSide       string    `json:"driving_side"`
+	DrivingSideSource string    `json:"driving_side_source"` // detected or user
+	Country           string    `json:"country,omitempty"`
+	Region            string    `json:"region"`
+	TimeZone          string    `json:"time_zone"`
+	Source            string    `json:"source"` // overpass or upload
+	Status            string    `json:"status"` // importing, ready, failed
+	ActiveVersion     int       `json:"active_version"`
+	DefaultScenario   string    `json:"default_scenario,omitempty"`
+	CreatedBy         string    `json:"created_by"`
+	CreatedAt         time.Time `json:"created_at"`
+	UpdatedAt         time.Time `json:"updated_at"`
+}
+
+// HealthItem is one finding of the network health report (IMP-15).
+type HealthItem struct {
+	Severity string  `json:"severity"` // error, warning, info
+	Code     string  `json:"code"`
+	Message  string  `json:"message"`
+	Object   string  `json:"object,omitempty"`
+	Lon      float64 `json:"lon,omitempty"`
+	Lat      float64 `json:"lat,omitempty"`
+}
+
+type HealthReport struct {
+	Items  []HealthItem   `json:"items"`
+	Counts map[string]int `json:"counts"`
+}
+
+func (h *HealthReport) Add(item HealthItem) {
+	h.Items = append(h.Items, item)
+	if h.Counts == nil {
+		h.Counts = map[string]int{}
+	}
+	h.Counts[item.Severity]++
+}
+
+type VersionStats struct {
+	Edges          int     `json:"edges"`
+	LaneKM         float64 `json:"lane_km"`
+	Junctions      int     `json:"junctions"`
+	Signals        int     `json:"signals"`
+	Intersections  int     `json:"intersections"`
+	Controllable   int     `json:"controllable"`
+	Detectors      int     `json:"detectors"`
+	Trips          int     `json:"trips"`
+	RoutedVehicles int     `json:"routed_vehicles"`
+	Unroutable     int     `json:"unroutable"`
+}
+
+// NetworkVersion is an immutable snapshot once published (§3.3).
+type NetworkVersion struct {
+	ID            string            `json:"id"`
+	NetworkID     string            `json:"network_id"`
+	Number        int               `json:"number"`
+	State         string            `json:"state"`
+	ImportProfile string            `json:"import_profile"`
+	SUMOVersion   string            `json:"sumo_version"`
+	Projection    string            `json:"projection"`
+	BBox          geo.BBox          `json:"bbox"`
+	Files         map[string]string `json:"files"` // relative path -> sha256
+	Stats         VersionStats      `json:"stats"`
+	Health        HealthReport      `json:"health"`
+	CreatedAt     time.Time         `json:"created_at"`
+}
+
+// Link is one controlled connection of a SUMO traffic light.
+type Link struct {
+	Index    int    `json:"index"`
+	FromEdge string `json:"from_edge"`
+	ToEdge   string `json:"to_edge"`
+	FromLane string `json:"from_lane"`
+	ToLane   string `json:"to_lane"`
+	Dir      string `json:"dir"`
+}
+
+type SignalGroup struct {
+	ID        string  `json:"id"`
+	Name      string  `json:"name"`
+	Type      string  `json:"type"` // traffic, pedestrian, bicycle
+	Links     []int   `json:"links"`
+	MinGreenS float64 `json:"min_green_s,omitempty"` // 0 = scenario default
+}
+
+// Stage is a set of non-conflicting signal groups that run green together.
+// GreenState holds, per link index, the SUMO green character used while the
+// stage runs: 'G' (priority), 'g' (yield) or 'r' for links not in the stage.
+type Stage struct {
+	ID         string   `json:"id"`
+	Name       string   `json:"name"`
+	Groups     []string `json:"groups"`
+	GreenState string   `json:"green_state"`
+	MinGreenS  float64  `json:"min_green_s,omitempty"`
+	MaxGreenS  float64  `json:"max_green_s,omitempty"`
+}
+
+type PlanStage struct {
+	Stage  string  `json:"stage"`
+	GreenS float64 `json:"green_s"`
+}
+
+// Plan is a fixed-time timing plan (CTL-01). The cycle is derived from the
+// greens plus interstage times computed from timing defaults at run time.
+type Plan struct {
+	ID      string      `json:"id"`
+	Name    string      `json:"name"`
+	OffsetS float64     `json:"offset_s"`
+	Stages  []PlanStage `json:"stages"`
+	Source  string      `json:"source"` // imported or user
+}
+
+// ScheduleEntry selects a plan from a time of day on given day types (CTL-02).
+type ScheduleEntry struct {
+	DayTypes []string `json:"day_types"` // weekday, saturday, sunday, holiday
+	Start    string   `json:"start"`     // HH:MM local time
+	Plan     string   `json:"plan"`
+}
+
+type Detector struct {
+	ID      string  `json:"id"`
+	Name    string  `json:"name"`
+	Type    string  `json:"type"` // e1 or e2
+	Lane    string  `json:"lane"`
+	PosM    float64 `json:"pos_m"`
+	LengthM float64 `json:"length_m,omitempty"`
+	Purpose string  `json:"purpose"` // stop_line or advance
+	Lon     float64 `json:"lon"`
+	Lat     float64 `json:"lat"`
+	Auto    bool    `json:"auto"`
+}
+
+type Phase struct {
+	DurationS float64 `json:"duration_s"`
+	State     string  `json:"state"`
+}
+
+type Program struct {
+	ID      string  `json:"id"`
+	Type    string  `json:"type"`
+	OffsetS float64 `json:"offset_s"`
+	Phases  []Phase `json:"phases"`
+}
+
+// Intersection is a signalized junction managed by the tool (§3.1).
+type Intersection struct {
+	ID              string          `json:"id"`
+	VersionID       string          `json:"version_id"`
+	TLID            string          `json:"tl_id"`
+	Junctions       []string        `json:"junctions"`
+	Name            string          `json:"name"`
+	DeviceName      string          `json:"device_name"`
+	ExternalRef     string          `json:"external_ref,omitempty"`
+	Lon             float64         `json:"lon"`
+	Lat             float64         `json:"lat"`
+	Verified        bool            `json:"verified"`
+	Controllable    bool            `json:"controllable"`
+	ConversionError string          `json:"conversion_error,omitempty"`
+	Links           []Link          `json:"links"`
+	SignalGroups    []SignalGroup   `json:"signal_groups"`
+	Stages          []Stage         `json:"stages"`
+	Plans           []Plan          `json:"plans"`
+	Schedule        []ScheduleEntry `json:"schedule"`
+	Detectors       []Detector      `json:"detectors"`
+	Timing          *TimingDefaults `json:"timing_overrides,omitempty"`
+	Original        Program         `json:"original_program"`
+}
+
+// StageByID returns the stage with id, or nil.
+func (in *Intersection) StageByID(id string) *Stage {
+	for i := range in.Stages {
+		if in.Stages[i].ID == id {
+			return &in.Stages[i]
+		}
+	}
+	return nil
+}
+
+// PlanByID returns the plan with id, or nil.
+func (in *Intersection) PlanByID(id string) *Plan {
+	for i := range in.Plans {
+		if in.Plans[i].ID == id {
+			return &in.Plans[i]
+		}
+	}
+	return nil
+}
+
+// VehicleShare is one class in the demand vehicle mix.
+type VehicleShare struct {
+	Type  string  `json:"type"`
+	Share float64 `json:"share"`
+}
+
+type DemandSettings struct {
+	Method      string         `json:"method"` // quick
+	Scale       float64        `json:"scale"`
+	ThroughFrac float64        `json:"through_share"`
+	TargetVC    float64        `json:"target_vc"`
+	Mix         []VehicleShare `json:"vehicle_mix"`
+	RoutesFile  string         `json:"routes_file"`
+	TripsFile   string         `json:"trips_file"`
+	Seed        int64          `json:"seed"`
+	// CapacityFactor is the thinning applied so the busiest signalized
+	// approach lanes run at the target degree of saturation (DEM-01).
+	CapacityFactor float64 `json:"capacity_factor"`
+	Trips          int     `json:"trips"`
+	Vehicles       int     `json:"vehicles"`
+	Calibrated     bool    `json:"calibrated"`
+}
+
+type SimSettings struct {
+	StepLengthS      float64 `json:"step_length_s"`
+	ControlIntervalS float64 `json:"control_interval_s"`
+	Seed             int64   `json:"seed"`
+	TeleportS        int     `json:"time_to_teleport_s"`
+}
+
+func (s SimSettings) Validate() error {
+	switch {
+	case s.StepLengthS < 0.1 || s.StepLengthS > 1.0:
+		return errors.New("step length must be between 0.1 and 1.0 s")
+	case s.ControlIntervalS < s.StepLengthS || s.ControlIntervalS > 5:
+		return errors.New("control interval must be at least one step and at most 5 s")
+	case s.TeleportS < 0 || s.TeleportS > 3600:
+		return errors.New("teleport time must be between 0 and 3600 s")
+	}
+	return nil
+}
+
+// Scenario is a runnable combination of network version, demand, control,
+// timing defaults and simulation parameters (SCN-01).
+type Scenario struct {
+	ID            string         `json:"id"`
+	Tenant        string         `json:"-"`
+	Scope         string         `json:"-"`
+	NetworkID     string         `json:"network_id"`
+	Name          string         `json:"name"`
+	Description   string         `json:"description"`
+	Revision      int64          `json:"revision"`
+	VersionNumber int            `json:"version_number"`
+	Date          string         `json:"date,omitempty"` // YYYY-MM-DD; day type derived when set
+	DayType       string         `json:"day_type"`       // weekday, saturday, sunday, holiday
+	StartTime     string         `json:"start_time"`     // HH:MM, start of measurement
+	DurationS     int            `json:"duration_s"`
+	WarmupS       int            `json:"warmup_s"`
+	Demand        DemandSettings `json:"demand"`
+	Timing        TimingDefaults `json:"timing"`
+	Sim           SimSettings    `json:"sim"`
+	Tags          []string       `json:"tags"`
+	Observability string         `json:"observability"`
+	CreatedAt     time.Time      `json:"created_at"`
+	UpdatedAt     time.Time      `json:"updated_at"`
+}
+
+// StartSeconds returns the simulation begin time in seconds after midnight
+// (warm-up start) and the measurement start.
+func (s Scenario) StartSeconds() (begin, measure int, err error) {
+	t, err := time.Parse("15:04", s.StartTime)
+	if err != nil {
+		return 0, 0, fmt.Errorf("invalid start time %q", s.StartTime)
+	}
+	measure = t.Hour()*3600 + t.Minute()*60
+	begin = measure - s.WarmupS
+	if begin < 0 {
+		return 0, 0, errors.New("warm-up would start before midnight")
+	}
+	return begin, measure, nil
+}
+
+func (s Scenario) Validate() error {
+	if s.Name == "" || len(s.Name) > 120 {
+		return errors.New("scenario name is required (max 120 characters)")
+	}
+	begin, measure, err := s.StartSeconds()
+	if err != nil {
+		return err
+	}
+	_ = begin
+	if s.DurationS < 60 || s.DurationS > 24*3600 || measure+s.DurationS > 48*3600 {
+		return errors.New("duration must be between 1 minute and 24 hours")
+	}
+	if s.WarmupS < 0 || s.WarmupS > 4*3600 {
+		return errors.New("warm-up must be between 0 and 4 hours")
+	}
+	if s.Date != "" {
+		if _, err := time.Parse("2006-01-02", s.Date); err != nil {
+			return errors.New("date must be YYYY-MM-DD")
+		}
+	}
+	switch s.DayType {
+	case "weekday", "saturday", "sunday", "holiday":
+	default:
+		return errors.New("day type must be weekday, saturday, sunday or holiday")
+	}
+	if err := s.Timing.Validate(); err != nil {
+		return err
+	}
+	return s.Sim.Validate()
+}
+
+// Run states (§3.3).
+const (
+	RunQueued      = "queued"
+	RunStarting    = "starting"
+	RunRunning     = "running"
+	RunPaused      = "paused"
+	RunCompleted   = "completed"
+	RunFailed      = "failed"
+	RunCancelled   = "cancelled"
+	RunInterrupted = "interrupted"
+)
+
+// RunActive reports whether a run state still holds resources.
+func RunActive(state string) bool {
+	return state == RunQueued || state == RunStarting || state == RunRunning || state == RunPaused
+}
+
+type RunSummary struct {
+	MeasureFromS     int      `json:"measure_from_s"`
+	MeasureToS       int      `json:"measure_to_s"`
+	Loaded           int      `json:"loaded"`
+	Inserted         int      `json:"inserted"`
+	Arrived          int      `json:"arrived"`
+	Running          int      `json:"running_at_end"`
+	Waiting          int      `json:"waiting_to_insert_at_end"`
+	Teleports        int      `json:"teleports"`
+	Collisions       int      `json:"collisions"`
+	Trips            int      `json:"trips_measured"`
+	MeanTravelTimeS  float64  `json:"mean_travel_time_s"`
+	MeanDelayS       float64  `json:"mean_delay_s"`
+	MeanWaitingS     float64  `json:"mean_waiting_s"`
+	MeanSpeedKMH     float64  `json:"mean_speed_kmh"`
+	VKT              float64  `json:"vehicle_km"`
+	VHT              float64  `json:"vehicle_hours"`
+	TotalDelayH      float64  `json:"total_delay_hours"`
+	P85TravelTimeS   float64  `json:"p85_travel_time_s"`
+	SimulatedS       float64  `json:"simulated_s"`
+	WallS            float64  `json:"wall_s"`
+	MeanRealTime     float64  `json:"mean_real_time_factor"`
+	Partial          bool     `json:"partial"`
+	DataQualityNotes []string `json:"data_quality_notes"`
+}
+
+type RunEvent struct {
+	Seq     int64     `json:"seq"`
+	Time    time.Time `json:"time"`
+	SimTime float64   `json:"sim_time"`
+	Kind    string    `json:"kind"`
+	Message string    `json:"message"`
+	Actor   string    `json:"actor,omitempty"`
+}
+
+// Run is one execution of a scenario (§3.1).
+type Run struct {
+	ID               string          `json:"id"`
+	Tenant           string          `json:"-"`
+	Scope            string          `json:"-"`
+	NetworkID        string          `json:"network_id"`
+	ScenarioID       string          `json:"scenario_id"`
+	ScenarioName     string          `json:"scenario_name"`
+	ScenarioRevision int64           `json:"scenario_revision"`
+	VersionNumber    int             `json:"version_number"`
+	Mode             string          `json:"mode"`
+	State            string          `json:"state"`
+	Seed             int64           `json:"seed"`
+	PID              int             `json:"-"`
+	Manifest         json.RawMessage `json:"manifest,omitempty"`
+	Summary          *RunSummary     `json:"summary,omitempty"`
+	Error            string          `json:"error,omitempty"`
+	CreatedBy        string          `json:"created_by"`
+	CreatedAt        time.Time       `json:"created_at"`
+	StartedAt        *time.Time      `json:"started_at,omitempty"`
+	EndedAt          *time.Time      `json:"ended_at,omitempty"`
+}
+
+type JobStep struct {
+	Name      string     `json:"name"`
+	Label     string     `json:"label"`
+	State     string     `json:"state"` // pending, running, done, failed, skipped
+	Detail    string     `json:"detail,omitempty"`
+	StartedAt *time.Time `json:"started_at,omitempty"`
+	EndedAt   *time.Time `json:"ended_at,omitempty"`
+}
+
+// Job is a background task such as an import (IMP-16).
+type Job struct {
+	ID         string    `json:"id"`
+	Tenant     string    `json:"-"`
+	Scope      string    `json:"-"`
+	NetworkID  string    `json:"network_id"`
+	Kind       string    `json:"kind"`
+	State      string    `json:"state"` // queued, running, completed, failed, cancelled
+	Steps      []JobStep `json:"steps"`
+	Error      string    `json:"error,omitempty"`
+	LogExcerpt string    `json:"log_excerpt,omitempty"`
+	CreatedBy  string    `json:"created_by"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}

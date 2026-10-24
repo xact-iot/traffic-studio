@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "traffic-studio-dev",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": ["dev/run-dev.sh"],
+      "port": 8093
+    }
+  ]
+}

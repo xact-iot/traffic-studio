@@ -977,13 +977,23 @@ func (s *Session) newMeasures() {
 		cfg.Edges = append(cfg.Edges, kpi.EdgeInfo{ID: e.ID, LengthM: math.Round(e.Length()*10) / 10, VmaxMS: e.Speed(), Lanes: max(lanes, 1)})
 	}
 	for _, in := range s.inters {
-		byEdge := map[string][]int{}
+		// An approach's green is its through movement's green when it has
+		// one: a slip lane or permissive turn that is always green must not
+		// make the whole approach look green (green time, cycle failures,
+		// arrivals on green, time-space greens).
+		byEdge, through := map[string][]int{}, map[string][]int{}
 		var order []string
 		for _, l := range in.Links {
 			if _, ok := byEdge[l.FromEdge]; !ok {
 				order = append(order, l.FromEdge)
 			}
 			byEdge[l.FromEdge] = append(byEdge[l.FromEdge], l.Index)
+			if l.Dir == "s" {
+				through[l.FromEdge] = append(through[l.FromEdge], l.Index)
+			}
+		}
+		for e, links := range through {
+			byEdge[e] = links
 		}
 		for _, e := range order {
 			if i, ok := s.edgeIdx[e]; ok {

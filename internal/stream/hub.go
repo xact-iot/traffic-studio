@@ -43,6 +43,9 @@ func (h *Hub) Publish(runID string, f *live.Frame) {
 	fd := h.feed(runID, true)
 	fd.mu.Lock()
 	fd.latest = f
+	for c := range fd.clients {
+		c.notify()
+	}
 	fd.mu.Unlock()
 }
 

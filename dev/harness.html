@@ -62,7 +62,7 @@
   document.getElementById('theme').onclick = () => {
     const d = document.documentElement; d.dataset.theme = d.dataset.theme === 'dark' ? '' : 'dark';
   };
-  loadScript(`${base}/dev/traffic-studio.js`).catch(e => { document.getElementById('host').textContent = e.message; });
+  loadScript(`${base}/dev/traffic-live.js`).then(() => loadScript(`${base}/dev/traffic-studio.js`)).catch(e => { document.getElementById('host').textContent = e.message; });
 })();
 </script>
 </body>

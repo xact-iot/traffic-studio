@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+	"traffic-studio/internal/control"
 
 	nats "github.com/nats-io/nats.go"
 
@@ -107,6 +108,9 @@ func run() error {
 
 	sessions := session.NewManager(st, layout, tools, hub, log)
 	sessions.MaxSessions, sessions.StreamHz, sessions.IdlePause, sessions.IdleStop, sessions.Version = cfg.MaxSessions, cfg.StreamHz, cfg.IdlePause, cfg.IdleStop, version
+	if err := sessions.StartBatches(context.Background(), cfg.BatchWorkers); err != nil {
+		return fmt.Errorf("batch runner: %w", err)
+	}
 	if err := sessions.RecoverOrphans(ctx); err != nil {
 		return fmt.Errorf("recover runs: %w", err)
 	}
@@ -135,7 +139,8 @@ func run() error {
 		if err != nil {
 			return fmt.Errorf("NATS: %w", err)
 		}
-		publisher = &xact.Publisher{NC: nc, Tenant: cfg.Tenant, Zone: cfg.Zone}
+		publisher = &xact.Publisher{NC: nc, Tenant: cfg.Tenant, Zone: cfg.Zone, NotificationID: cfg.EventNotificationID}
+		imp.Events = publisher
 		sessions.Publisher = publisher
 		svc.Publisher = publisher
 		listener = &xact.Listener{NC: nc, Cfg: cfg, Auth: auth, Handle: svc.HandleNATS, Ops: svc.Operations(), Log: log}
@@ -143,6 +148,15 @@ func run() error {
 			return fmt.Errorf("subscribe to operations: %w", err)
 		}
 		log.Info("listening for XACT requests", "subjects", cfg.SubjectPrefix()+".request.*", "operations", len(svc.Operations()))
+		adapters := &control.Registry{NC: nc, Tenant: cfg.Tenant, Scope: cfg.Scope, Log: log,
+			Lookup: func(ctx context.Context, tenant, id string) (*model.Adapter, string, error) {
+				return st.GetAdapter(ctx, tenant, id)
+			}}
+		if err := adapters.Start(); err != nil {
+			return fmt.Errorf("subscribe to adapter ingest: %w", err)
+		}
+		defer adapters.Stop()
+		sessions.Adapters, svc.Adapters = adapters, adapters
 	} else {
 		log.Warn("no NATS credentials: running without XACT (development only)")
 	}

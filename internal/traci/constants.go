@@ -22,6 +22,8 @@ const (
 	DomTrafficLight  = 0x02
 	DomLane          = 0x03
 	DomVehicle       = 0x04
+	DomVehicleType   = 0x05
+	DomRoute         = 0x06
 	DomJunction      = 0x09
 	DomEdge          = 0x0a
 	DomSim           = 0x0b
@@ -89,6 +91,14 @@ const (
 	VarLaneID       = 0x51
 	VarSignals      = 0x5b
 	VarWaitingTime  = 0x7a
+	VarTau          = 0x48
+	VarSpeedFactor  = 0x5e
+	VarStop         = 0x12 // CMD_STOP
+	VarAdd          = 0x80
+	VarRemove       = 0x81
+	VarAddFull      = 0x85
+	VarCopy         = 0x88
+	VarReroute      = 0x90 // CMD_REROUTE_TRAVELTIME
 
 	VarTime                       = 0x66
 	VarLoadedVehiclesNumber       = 0x71

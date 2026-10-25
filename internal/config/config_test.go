@@ -17,7 +17,7 @@ func TestDefaults(t *testing.T) {
 	if c.ListenAddr != "127.0.0.1:8093" || c.Tenant != "default" || c.StreamHz != 4 || c.MaxImportKM2 != 25 {
 		t.Fatalf("unexpected defaults: %+v", c)
 	}
-	if len(c.AllowedOrigins) != 1 || c.AllowedOrigins[0] != "http://127.0.0.1:8080" {
+	if len(c.AllowedOrigins) != 2 || c.AllowedOrigins[0] != "http://127.0.0.1:8080" || c.AllowedOrigins[1] != "http://localhost:8080" {
 		t.Fatalf("allowed origins default from XACT_API_URL, got %v", c.AllowedOrigins)
 	}
 	if c.SubjectPrefix() != "xact.app.v1.default.traffic.default" {

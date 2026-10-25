@@ -63,6 +63,18 @@ type Status struct {
 	StepMS       float64 `json:"step_ms"`
 	Viewers      int     `json:"viewers"`
 	Error        string  `json:"error,omitempty"`
+	// Controllers other than fixed time, with their health (SIM-04).
+	Controllers []ControllerStatus `json:"controllers,omitempty"`
+}
+
+// ControllerStatus is a control strategy's health in a run.
+type ControllerStatus struct {
+	Name          string  `json:"name"`
+	State         string  `json:"state"` // ok, fallback, error
+	Sites         int     `json:"sites"`
+	Missed        int     `json:"missed"`
+	LatencyMS     float64 `json:"latency_ms"`
+	Interventions int     `json:"interventions"`
 }
 
 // VehicleType describes a type for the client's renderer.
@@ -75,14 +87,28 @@ type VehicleType struct {
 
 // Frame is one published snapshot. Frames are immutable once published.
 type Frame struct {
-	Seq      uint64
-	SimTime  float64
-	Vehicles []Vehicle
-	Names    *NameTable // shared, append-only: key -> SUMO ID and type
-	Types    []VehicleType
-	Signals  map[string]Signal
-	Links    []Link
-	Status   Status
+	Seq       uint64
+	SimTime   float64
+	Vehicles  []Vehicle
+	Names     *NameTable // shared, append-only: key -> SUMO ID and type
+	Types     []VehicleType
+	Signals   map[string]Signal
+	Links     []Link
+	Status    Status
+	Incidents []Incident
+}
+
+// Incident is shown on the map and timeline (INC-03).
+type Incident struct {
+	ID     string  `json:"id"`
+	Type   string  `json:"type"`
+	Name   string  `json:"name,omitempty"`
+	Lon    float64 `json:"lon"`
+	Lat    float64 `json:"lat"`
+	State  string  `json:"state"` // pending, active, ended
+	FromS  float64 `json:"from_s"`
+	ToS    float64 `json:"to_s,omitempty"`
+	Source string  `json:"source"`
 }
 
 // Event is forwarded to viewers as it happens.

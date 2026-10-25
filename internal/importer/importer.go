@@ -47,6 +47,10 @@ type Importer struct {
 	Log        *slog.Logger
 	// OnReady is called after a network becomes ready.
 	OnReady func(ctx context.Context, n *model.Network)
+	// Events, when set, receives import failures as XACT events (XI-10).
+	Events interface {
+		PublishEvent(severity, device, message string, params map[string]any) error
+	}
 
 	mu      sync.Mutex
 	running map[string]context.CancelFunc
@@ -167,6 +171,9 @@ func (im *Importer) finish(ctx context.Context, job *model.Job, n *model.Network
 	default:
 		job.State, job.Error, job.LogExcerpt = "failed", err.Error(), logTail
 		n2.Status = "failed"
+		if im.Events != nil {
+			go im.Events.PublishEvent("ERROR", "TRAFFIC."+n2.DeviceName+".STATUS", fmt.Sprintf("Import of %s failed: %v", n2.Name, err), map[string]any{"kind": "import_failed", "job_id": job.ID})
+		}
 	}
 	for i := range job.Steps {
 		if job.Steps[i].State == "running" {

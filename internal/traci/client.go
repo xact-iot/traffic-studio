@@ -343,6 +343,63 @@ func SetStringList(domain, variable byte, objectID string, value []string) SetCo
 	return SetCommand{domain, variable, objectID, func(w *writer) { w.typedStringList(value) }}
 }
 
+// AddRoute defines a route from a list of edges.
+func AddRoute(id string, edges []string) SetCommand {
+	return SetStringList(DomRoute, VarAdd, id, edges)
+}
+
+// AddVehicle inserts a vehicle on a route ("now" departs at once).
+func AddVehicle(id, route, vtype, depart, departLane, departPos, departSpeed string) SetCommand {
+	return SetCommand{DomVehicle, VarAddFull, id, func(w *writer) {
+		w.u8(TypeCompound)
+		w.i32(14)
+		for _, v := range []string{route, vtype, depart, departLane, departPos, departSpeed, "current", "max", "current", "", "", ""} {
+			w.typedString(v)
+		}
+		w.typedInt(0)
+		w.typedInt(0)
+	}}
+}
+
+// SetStop makes a vehicle stop on a lane (index) at pos for duration
+// seconds.
+func SetStop(vehicle, edge string, pos float64, lane byte, duration float64) SetCommand {
+	return SetCommand{DomVehicle, VarStop, vehicle, func(w *writer) {
+		w.u8(TypeCompound)
+		w.i32(7)
+		w.typedString(edge)
+		w.typedDouble(pos)
+		w.u8(TypeByte)
+		w.u8(lane)
+		w.typedDouble(duration)
+		w.u8(TypeByte)
+		w.u8(0)
+		w.typedDouble(InvalidDouble)
+		w.typedDouble(InvalidDouble)
+	}}
+}
+
+// CopyType creates vehicle type newID as a copy of id.
+func CopyType(id, newID string) SetCommand {
+	return SetString(DomVehicleType, VarCopy, id, newID)
+}
+
+// Reroute recomputes a vehicle's route by current travel times.
+func Reroute(vehicle string) SetCommand {
+	return SetCommand{DomVehicle, VarReroute, vehicle, func(w *writer) {
+		w.u8(TypeCompound)
+		w.i32(0)
+	}}
+}
+
+// RemoveVehicle removes a vehicle (reason 2 = vaporized).
+func RemoveVehicle(vehicle string) SetCommand {
+	return SetCommand{DomVehicle, VarRemove, vehicle, func(w *writer) {
+		w.u8(TypeByte)
+		w.u8(2)
+	}}
+}
+
 // Batch sends several set commands in one message.
 func (c *Conn) Batch(cmds []SetCommand) error {
 	if len(cmds) == 0 {

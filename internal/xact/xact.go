@@ -244,6 +244,9 @@ type Publisher struct {
 	NC     *nats.Conn
 	Tenant string
 	Zone   string
+	// NotificationID is the XACT notification profile attached to events
+	// (TRAFFIC_EVENT_NOTIFICATION_ID); 0 records events without notifying.
+	NotificationID int
 
 	mu   sync.Mutex
 	last map[string]map[string]any // device -> "group.tag" -> value
@@ -416,4 +419,16 @@ func Connect(cfg config.Config, log *slog.Logger, onReconnect func()) (*nats.Con
 	// Keep trying at startup too: XACT may start after the service.
 	opts = append(opts, nats.RetryOnFailedConnect(true))
 	return nats.Connect(cfg.NATSURL, opts...)
+}
+
+// PublishEvent raises an XACT event (XI-10) through XACT's application
+// event relay: it appears in the event log and can trigger notifications.
+// Severity is DEBUG, INFO, WARN, ERROR or CRITICAL; device is an RTDB path.
+func (p *Publisher) PublishEvent(severity, device, message string, params map[string]any) error {
+	raw, err := json.Marshal(map[string]any{"severity": severity, "device": device, "message": message, "params": params,
+		"notification_id": p.NotificationID, "timestamp": time.Now().UTC()})
+	if err != nil {
+		return err
+	}
+	return p.NC.Publish("xact.internal.event_request."+p.Tenant+".traffic", raw)
 }

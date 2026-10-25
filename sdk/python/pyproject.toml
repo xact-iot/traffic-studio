@@ -1,0 +1,13 @@
+[project]
+name = "traffic-cap"
+version = "1.0.0"
+description = "Traffic Studio Control Adapter Protocol (CAP) v1 client"
+requires-python = ">=3.9"
+dependencies = []
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["traffic_cap"]

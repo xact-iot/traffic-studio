@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -99,18 +100,39 @@ func (s *Server) originAllowed(r *http.Request) bool {
 			return true
 		}
 	}
+	u, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
 	if s.DevAllowAnyLocalOrigin {
-		if u, err := url.Parse(origin); err == nil {
-			h := u.Hostname()
-			return h == "localhost" || h == "127.0.0.1" || h == "::1"
+		h := u.Hostname()
+		if h == "localhost" || h == "127.0.0.1" || h == "::1" {
+			return true
 		}
 	}
+	// Behind the XACT application proxy: XACT has already checked that the
+	// Origin is its own and passes the host the browser used as
+	// X-Forwarded-Host. Trust that only for connections from loopback, where
+	// the proxy runs; the single-use ticket is still required.
+	if fwd := r.Header.Get("X-Forwarded-Host"); fwd != "" && fromLoopback(r) && strings.EqualFold(u.Host, fwd) {
+		return true
+	}
 	return false
+}
+
+func fromLoopback(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // ServeHTTP upgrades /traffic/ws?ticket=... to a WebSocket.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !s.originAllowed(r) {
+		s.Log.Warn("live stream refused: origin not allowed (set TRAFFIC_ALLOWED_ORIGINS)", "origin", r.Header.Get("Origin"), "forwarded_host", r.Header.Get("X-Forwarded-Host"))
 		http.Error(w, "origin not allowed", http.StatusForbidden)
 		return
 	}
@@ -129,7 +151,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if hz <= 0 {
 		hz = 4
 	}
-	c := &client{conn: conn, hub: s.Hub, runID: claims.RunID, claims: claims, ctx: ctx, cancel: cancel, events: make(chan live.Event, 32), hz: hz, keyNeed: true}
+	c := &client{conn: conn, hub: s.Hub, runID: claims.RunID, claims: claims, ctx: ctx, cancel: cancel, events: make(chan live.Event, 32), fresh: make(chan struct{}, 1), hz: hz, keyNeed: true}
 	s.Hub.attach(claims.RunID, c)
 	defer func() {
 		s.Hub.detach(claims.RunID, c)
@@ -162,6 +184,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if msg.VP[2] > msg.VP[0] && msg.VP[3] > msg.VP[1] {
 				c.vp = viewport{West: msg.VP[0], South: msg.VP[1], East: msg.VP[2], North: msg.VP[3], Zoom: msg.Zoom, set: true}
 				c.keyNeed = true
+				c.forceSend = true // resend the current frame for the new view now
+				c.notify()
 			}
 			if msg.Hz >= 1 && msg.Hz <= 10 {
 				c.hz = msg.Hz

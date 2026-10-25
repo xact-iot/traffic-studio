@@ -26,6 +26,9 @@ import (
 // ErrNotFound is returned when an object does not exist in this tenant/scope.
 var ErrNotFound = errors.New("not found")
 
+// ErrInUse is returned when an object cannot be deleted while others use it.
+var ErrInUse = errors.New("in use")
+
 // ErrConflict is returned when a revision check fails.
 var ErrConflict = errors.New("revision conflict")
 
@@ -135,6 +138,23 @@ var migrations = []string{
 	`CREATE TABLE IF NOT EXISTS uploads(
 		id TEXT PRIMARY KEY, tenant TEXT NOT NULL, scope TEXT NOT NULL, filename TEXT NOT NULL, path TEXT NOT NULL,
 		size BIGINT NOT NULL, sha256 TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL)`,
+	`CREATE TABLE IF NOT EXISTS adapters(
+		tenant TEXT NOT NULL, id TEXT NOT NULL, key_hash TEXT NOT NULL, data TEXT NOT NULL,
+		created_at TEXT NOT NULL, PRIMARY KEY(tenant, id))`,
+	`CREATE TABLE IF NOT EXISTS batches(
+		id TEXT PRIMARY KEY, tenant TEXT NOT NULL, scope TEXT NOT NULL, network_id TEXT NOT NULL,
+		state TEXT NOT NULL, data TEXT NOT NULL, created_at TEXT NOT NULL)`,
+	`CREATE TABLE IF NOT EXISTS comparisons(
+		id TEXT PRIMARY KEY, tenant TEXT NOT NULL, scope TEXT NOT NULL, network_id TEXT NOT NULL,
+		data TEXT NOT NULL, created_at TEXT NOT NULL)`,
+	// Intersection IDs stay the same across network versions, so they are
+	// keyed by version and ID.
+	`CREATE TABLE IF NOT EXISTS intersections2(
+		id TEXT NOT NULL, version_id TEXT NOT NULL REFERENCES network_versions(id) ON DELETE CASCADE,
+		tl_id TEXT NOT NULL, name TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(version_id, id), UNIQUE(version_id, tl_id))`,
+	`INSERT INTO intersections2(id, version_id, tl_id, name, data) SELECT id, version_id, tl_id, name, data FROM intersections`,
+	`DROP TABLE intersections`,
+	`ALTER TABLE intersections2 RENAME TO intersections`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {
@@ -643,7 +663,8 @@ func (s *Store) SaveRun(ctx context.Context, r *model.Run) error {
 func (s *Store) GetRun(ctx context.Context, tenant, scope, id string) (*model.Run, error) {
 	var data string
 	var pid int
-	err := s.db.QueryRowContext(ctx, s.q(`SELECT data, pid FROM runs WHERE id=? AND tenant=? AND scope=?`), id, tenant, scope).Scan(&data, &pid)
+	var pinned int
+	err := s.db.QueryRowContext(ctx, s.q(`SELECT data, pid, pinned FROM runs WHERE id=? AND tenant=? AND scope=?`), id, tenant, scope).Scan(&data, &pid, &pinned)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -654,7 +675,7 @@ func (s *Store) GetRun(ctx context.Context, tenant, scope, id string) (*model.Ru
 	if err := json.Unmarshal([]byte(data), &r); err != nil {
 		return nil, err
 	}
-	r.Tenant, r.Scope, r.PID = tenant, scope, pid
+	r.Tenant, r.Scope, r.PID, r.Pinned = tenant, scope, pid, pinned == 1
 	return &r, nil
 }
 
@@ -662,7 +683,7 @@ func (s *Store) ListRuns(ctx context.Context, tenant, scope, networkID string, l
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	rows, err := s.db.QueryContext(ctx, s.q(`SELECT data, pid FROM runs WHERE tenant=? AND scope=? AND network_id=? ORDER BY created_at DESC LIMIT ?`), tenant, scope, networkID, limit)
+	rows, err := s.db.QueryContext(ctx, s.q(`SELECT data, pid, pinned FROM runs WHERE tenant=? AND scope=? AND network_id=? ORDER BY created_at DESC LIMIT ?`), tenant, scope, networkID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -670,15 +691,15 @@ func (s *Store) ListRuns(ctx context.Context, tenant, scope, networkID string, l
 	out := []model.Run{}
 	for rows.Next() {
 		var data string
-		var pid int
-		if err := rows.Scan(&data, &pid); err != nil {
+		var pid, pinned int
+		if err := rows.Scan(&data, &pid, &pinned); err != nil {
 			return nil, err
 		}
 		var r model.Run
 		if err := json.Unmarshal([]byte(data), &r); err != nil {
 			return nil, err
 		}
-		r.Tenant, r.Scope, r.PID = tenant, scope, pid
+		r.Tenant, r.Scope, r.PID, r.Pinned = tenant, scope, pid, pinned == 1
 		out = append(out, r)
 	}
 	return out, rows.Err()
@@ -897,4 +918,262 @@ func (s *Store) GetUpload(ctx context.Context, tenant, scope, id string) (*Uploa
 	}
 	u.CreatedAt = parseTime(created)
 	return &u, err
+}
+
+// ---- Control adapters ----
+
+// SaveAdapter creates or updates an adapter. keyHash "" keeps the stored hash.
+func (s *Store) SaveAdapter(ctx context.Context, a *model.Adapter, keyHash string) error {
+	now := time.Now().UTC()
+	if a.CreatedAt.IsZero() {
+		a.CreatedAt = now
+	}
+	a.UpdatedAt = now
+	data, err := encode(a)
+	if err != nil {
+		return err
+	}
+	if keyHash == "" {
+		res, err := s.db.ExecContext(ctx, s.q(`UPDATE adapters SET data=? WHERE tenant=? AND id=?`), data, a.Tenant, a.ID)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrNotFound
+		}
+		return nil
+	}
+	_, err = s.db.ExecContext(ctx, s.q(`INSERT INTO adapters(tenant, id, key_hash, data, created_at) VALUES(?,?,?,?,?)
+		ON CONFLICT(tenant, id) DO UPDATE SET key_hash=excluded.key_hash, data=excluded.data`),
+		a.Tenant, a.ID, keyHash, data, a.CreatedAt.Format(time.RFC3339Nano))
+	return err
+}
+
+// GetAdapter returns an adapter and its key hash.
+func (s *Store) GetAdapter(ctx context.Context, tenant, id string) (*model.Adapter, string, error) {
+	var data, hash string
+	err := s.db.QueryRowContext(ctx, s.q(`SELECT data, key_hash FROM adapters WHERE tenant=? AND id=?`), tenant, id).Scan(&data, &hash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, "", ErrNotFound
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	var a model.Adapter
+	if err := json.Unmarshal([]byte(data), &a); err != nil {
+		return nil, "", err
+	}
+	a.Tenant = tenant
+	return &a, hash, nil
+}
+
+func (s *Store) ListAdapters(ctx context.Context, tenant string) ([]model.Adapter, error) {
+	rows, err := s.db.QueryContext(ctx, s.q(`SELECT data FROM adapters WHERE tenant=? ORDER BY id`), tenant)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []model.Adapter{}
+	for rows.Next() {
+		var data string
+		if err := rows.Scan(&data); err != nil {
+			return nil, err
+		}
+		var a model.Adapter
+		if err := json.Unmarshal([]byte(data), &a); err != nil {
+			return nil, err
+		}
+		a.Tenant = tenant
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) DeleteAdapter(ctx context.Context, tenant, id string) error {
+	res, err := s.db.ExecContext(ctx, s.q(`DELETE FROM adapters WHERE tenant=? AND id=?`), tenant, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// DeleteScenario removes a scenario and its revisions; with runs true it
+// also deletes the scenario's runs, otherwise it refuses while runs exist.
+func (s *Store) DeleteScenario(ctx context.Context, tenant, scope, id string, runs bool) error {
+	return s.Tx(ctx, func(tx *sql.Tx) error {
+		var n int
+		if err := tx.QueryRowContext(ctx, s.q(`SELECT COUNT(*) FROM runs WHERE scenario_id=? AND tenant=? AND scope=?`), id, tenant, scope).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 && !runs {
+			return fmt.Errorf("%w: %d runs use this scenario", ErrInUse, n)
+		}
+		if _, err := tx.ExecContext(ctx, s.q(`DELETE FROM runs WHERE scenario_id=? AND tenant=? AND scope=?`), id, tenant, scope); err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, s.q(`DELETE FROM scenarios WHERE id=? AND tenant=? AND scope=?`), id, tenant, scope)
+		if err != nil {
+			return err
+		}
+		if c, _ := res.RowsAffected(); c == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
+}
+
+// ScenarioRunIDs lists the runs of a scenario (for deleting their files).
+func (s *Store) ScenarioRunIDs(ctx context.Context, tenant, scope, id string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, s.q(`SELECT id FROM runs WHERE scenario_id=? AND tenant=? AND scope=?`), id, tenant, scope)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// ---- Batches ----
+
+func (s *Store) SaveBatch(ctx context.Context, b *model.Batch) error {
+	if b.ID == "" {
+		b.ID = ids.New()
+	}
+	if b.CreatedAt.IsZero() {
+		b.CreatedAt = time.Now().UTC()
+	}
+	data, err := encode(b)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, s.q(`INSERT INTO batches(id, tenant, scope, network_id, state, data, created_at) VALUES(?,?,?,?,?,?,?)
+		ON CONFLICT(id) DO UPDATE SET state=excluded.state, data=excluded.data`),
+		b.ID, b.Tenant, b.Scope, b.NetworkID, b.State, data, b.CreatedAt.Format(time.RFC3339Nano))
+	return err
+}
+
+func (s *Store) GetBatch(ctx context.Context, tenant, scope, id string) (*model.Batch, error) {
+	var data string
+	err := s.db.QueryRowContext(ctx, s.q(`SELECT data FROM batches WHERE id=? AND tenant=? AND scope=?`), id, tenant, scope).Scan(&data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	var b model.Batch
+	if err := json.Unmarshal([]byte(data), &b); err != nil {
+		return nil, err
+	}
+	b.Tenant, b.Scope = tenant, scope
+	return &b, nil
+}
+
+// ListBatches lists a network's batches, newest first; networkID "" lists
+// unfinished batches of all tenants (for recovery at startup).
+func (s *Store) ListBatches(ctx context.Context, tenant, scope, networkID string) ([]model.Batch, error) {
+	q, args := `SELECT tenant, scope, data FROM batches WHERE tenant=? AND scope=? AND network_id=? ORDER BY created_at DESC LIMIT 100`, []any{tenant, scope, networkID}
+	if networkID == "" {
+		q, args = `SELECT tenant, scope, data FROM batches WHERE state IN ('queued','running') ORDER BY created_at`, nil
+	}
+	rows, err := s.db.QueryContext(ctx, s.q(q), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []model.Batch{}
+	for rows.Next() {
+		var t, sc, data string
+		if err := rows.Scan(&t, &sc, &data); err != nil {
+			return nil, err
+		}
+		var b model.Batch
+		if err := json.Unmarshal([]byte(data), &b); err != nil {
+			return nil, err
+		}
+		b.Tenant, b.Scope = t, sc
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
+// ---- Comparisons and pinning ----
+
+func (s *Store) SaveComparison(ctx context.Context, c *model.Comparison) error {
+	data, err := encode(c)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, s.q(`INSERT INTO comparisons(id, tenant, scope, network_id, data, created_at) VALUES(?,?,?,?,?,?)
+		ON CONFLICT(id) DO UPDATE SET data=excluded.data`), c.ID, c.Tenant, c.Scope, c.NetworkID, data, now())
+	return err
+}
+
+func (s *Store) ListComparisons(ctx context.Context, tenant, scope, networkID string) ([]model.Comparison, error) {
+	rows, err := s.db.QueryContext(ctx, s.q(`SELECT data FROM comparisons WHERE tenant=? AND scope=? AND network_id=? ORDER BY created_at DESC`), tenant, scope, networkID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []model.Comparison{}
+	for rows.Next() {
+		var data string
+		if err := rows.Scan(&data); err != nil {
+			return nil, err
+		}
+		var c model.Comparison
+		if err := json.Unmarshal([]byte(data), &c); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) DeleteComparison(ctx context.Context, tenant, scope, id string) error {
+	res, err := s.db.ExecContext(ctx, s.q(`DELETE FROM comparisons WHERE id=? AND tenant=? AND scope=?`), id, tenant, scope)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// PinRun keeps a run beyond the retention period (RES-08).
+func (s *Store) PinRun(ctx context.Context, tenant, scope, id string, pinned bool) error {
+	v := 0
+	if pinned {
+		v = 1
+	}
+	res, err := s.db.ExecContext(ctx, s.q(`UPDATE runs SET pinned=? WHERE id=? AND tenant=? AND scope=?`), v, id, tenant, scope)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// DeleteVersion removes a network version (discarding a draft).
+func (s *Store) DeleteVersion(ctx context.Context, versionID string) error {
+	return s.Tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, s.q(`DELETE FROM intersections WHERE version_id=?`), versionID); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, s.q(`DELETE FROM network_versions WHERE id=?`), versionID)
+		return err
+	})
 }

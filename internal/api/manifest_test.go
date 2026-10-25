@@ -72,14 +72,27 @@ func TestManifestMatchesService(t *testing.T) {
 			t.Errorf("manifest lacks permission %s", p)
 		}
 	}
+	// The service account: RTDB ingest, its operations, adapter ingest (CAP
+	// hello/heartbeat) and tick requests to adapters (CTL-06).
+	p := "xact.app.v1.default.traffic.default"
+	allowedPub := map[string]bool{"xact.internal.ingest_request.default.TRAFFIC.>": true, "xact.internal.delete_request.default.TRAFFIC.>": true, p + ".request.*": true, "xact.internal.event_request.default.traffic": true}
+	allowedSub := map[string]bool{p + ".request.*": true, p + ".ingest.*": true, "_INBOX.app_traffic.>": true}
 	for _, s := range m.Services {
+		if s.Username != "app:traffic" {
+			// Adapter accounts may only reach their own subjects.
+			id := strings.TrimPrefix(s.Username, "app:traffic_cap_")
+			if !slices.Equal(s.Publish, []string{p + ".ingest." + id}) || !slices.Equal(s.Subscribe, []string{p + ".request.ctl_" + id, "_INBOX.app_traffic_cap_" + id + ".>"}) {
+				t.Errorf("adapter account %s: %v %v", s.Username, s.Publish, s.Subscribe)
+			}
+			continue
+		}
 		for _, sub := range s.Publish {
-			if !strings.HasPrefix(sub, "xact.internal.ingest_request.default.TRAFFIC") && !strings.HasPrefix(sub, "xact.internal.delete_request.default.TRAFFIC") {
+			if !allowedPub[sub] {
 				t.Errorf("unexpected publish subject %s", sub)
 			}
 		}
 		for _, sub := range s.Subscribe {
-			if sub != "xact.app.v1.default.traffic.default.request.*" && sub != "_INBOX.app_traffic.>" {
+			if !allowedSub[sub] {
 				t.Errorf("unexpected subscribe subject %s", sub)
 			}
 		}

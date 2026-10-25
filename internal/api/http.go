@@ -64,6 +64,7 @@ func (s *Service) Handler(d HTTPDeps) http.Handler {
 	mux.HandleFunc("GET "+p+"/api/v1/networks/{id}/signals.geojson", s.auth(d, PermView, s.versionFile("traffic-signals.geojson", "application/geo+json")))
 	mux.HandleFunc("GET "+p+"/api/v1/runs/{id}/manifest", s.auth(d, PermView, s.runManifest))
 	mux.HandleFunc("GET "+p+"/api/v1/runs/{id}/log", s.auth(d, PermEngineer, s.runLog))
+	mux.HandleFunc("GET "+p+"/api/v1/runs/{id}/export/{kind}", s.auth(d, PermView, s.exportCSV))
 	if s.Cfg.DevMode {
 		mux.HandleFunc("POST "+p+"/dev/request/{op}", s.devRequest)
 		mux.HandleFunc("GET "+p+"/dev/", s.devStatic(d.DevDir))
@@ -356,6 +357,8 @@ func (s *Service) devStatic(root string) http.HandlerFunc {
 			path = filepath.Join(root, "dev", "harness.html")
 		case rel == "traffic-studio.js":
 			path = filepath.Join(root, "plugins", "widgets", "traffic-studio", "traffic-studio.js")
+		case rel == "traffic-live.js":
+			path = filepath.Join(root, "plugins", "map-layer", "traffic-live.js")
 		case strings.HasPrefix(rel, "leaflet/") && s.Cfg.DevLeafletDir != "":
 			name := filepath.Base(rel)
 			if name != "leaflet.js" && name != "leaflet.css" && !strings.HasSuffix(name, ".png") {

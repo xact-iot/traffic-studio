@@ -144,27 +144,86 @@ const DefaultProfileID = "za"
 
 // Network is a named area with its road model (spec §3.1).
 type Network struct {
-	ID                string    `json:"id"`
-	Tenant            string    `json:"-"`
-	Scope             string    `json:"-"`
-	Name              string    `json:"name"`
-	Description       string    `json:"description"`
-	DeviceName        string    `json:"device_name"`
-	Revision          int64     `json:"revision"`
-	Area              Area      `json:"area"`
-	AreaKM2           float64   `json:"area_km2"`
-	DrivingSide       string    `json:"driving_side"`
-	DrivingSideSource string    `json:"driving_side_source"` // detected or user
-	Country           string    `json:"country,omitempty"`
-	Region            string    `json:"region"`
-	TimeZone          string    `json:"time_zone"`
-	Source            string    `json:"source"` // overpass or upload
-	Status            string    `json:"status"` // importing, ready, failed
-	ActiveVersion     int       `json:"active_version"`
-	DefaultScenario   string    `json:"default_scenario,omitempty"`
-	CreatedBy         string    `json:"created_by"`
-	CreatedAt         time.Time `json:"created_at"`
-	UpdatedAt         time.Time `json:"updated_at"`
+	ID                string     `json:"id"`
+	Tenant            string     `json:"-"`
+	Scope             string     `json:"-"`
+	Name              string     `json:"name"`
+	Description       string     `json:"description"`
+	DeviceName        string     `json:"device_name"`
+	Revision          int64      `json:"revision"`
+	Area              Area       `json:"area"`
+	AreaKM2           float64    `json:"area_km2"`
+	DrivingSide       string     `json:"driving_side"`
+	DrivingSideSource string     `json:"driving_side_source"` // detected or user
+	Country           string     `json:"country,omitempty"`
+	Region            string     `json:"region"`
+	TimeZone          string     `json:"time_zone"`
+	Source            string     `json:"source"` // overpass or upload
+	Status            string     `json:"status"` // importing, ready, failed
+	ActiveVersion     int        `json:"active_version"`
+	DraftVersion      int        `json:"draft_version,omitempty"` // 0 = no draft
+	Corridors         []Corridor `json:"corridors,omitempty"`
+	DefaultScenario   string     `json:"default_scenario,omitempty"`
+	CreatedBy         string     `json:"created_by"`
+	CreatedAt         time.Time  `json:"created_at"`
+	UpdatedAt         time.Time  `json:"updated_at"`
+}
+
+// Corridor is a route through a sequence of intersections (NET-08).
+type Corridor struct {
+	ID            string   `json:"id"`
+	Name          string   `json:"name"`
+	Intersections []string `json:"intersections"`
+	Edges         []string `json:"edges"`
+	LengthM       float64  `json:"length_m"`
+	FreeFlowS     float64  `json:"free_flow_s"`
+	Color         string   `json:"color,omitempty"`
+}
+
+// NetworkPatch holds a version's corrections to the imported network
+// (NET-01..03), applied by netconvert to the base network so they survive
+// regeneration.
+type NetworkPatch struct {
+	Edges       []EdgePatch       `json:"edges,omitempty"`
+	Junctions   []JunctionPatch   `json:"junctions,omitempty"`
+	Connections []ConnectionPatch `json:"connections,omitempty"`
+}
+
+type EdgePatch struct {
+	ID       string      `json:"id"`
+	NumLanes int         `json:"num_lanes,omitempty"`
+	SpeedMS  float64     `json:"speed_ms,omitempty"`
+	Name     *string     `json:"name,omitempty"`
+	Priority *int        `json:"priority,omitempty"`
+	Lanes    []LanePatch `json:"lanes,omitempty"`
+}
+
+type LanePatch struct {
+	Index  int      `json:"index"`
+	WidthM float64  `json:"width_m,omitempty"`
+	Allow  []string `json:"allow,omitempty"` // vehicle classes; empty = unchanged
+}
+
+// JunctionPatch changes a junction's control: Type "traffic_light" or an
+// unsignalized type ("priority", "right_before_left", "allway_stop");
+// TLCluster joins signalized junctions into one controller.
+type JunctionPatch struct {
+	ID        string `json:"id"`
+	Type      string `json:"type"`
+	TLCluster string `json:"tl_cluster,omitempty"`
+}
+
+// ConnectionPatch adds or removes a lane-to-lane turn (NET-02).
+type ConnectionPatch struct {
+	From     string `json:"from"`
+	To       string `json:"to"`
+	FromLane int    `json:"from_lane"`
+	ToLane   int    `json:"to_lane"`
+	Delete   bool   `json:"delete,omitempty"`
+}
+
+func (p *NetworkPatch) Empty() bool {
+	return p == nil || len(p.Edges)+len(p.Junctions)+len(p.Connections) == 0
 }
 
 // HealthItem is one finding of the network health report (IMP-15).
@@ -216,6 +275,11 @@ type NetworkVersion struct {
 	Files         map[string]string `json:"files"` // relative path -> sha256
 	Stats         VersionStats      `json:"stats"`
 	Health        HealthReport      `json:"health"`
+	BaseNumber    int               `json:"base_number,omitempty"` // version a draft was made from
+	Patch         *NetworkPatch     `json:"patch,omitempty"`       // cumulative, relative to version 1
+	Diff          []string          `json:"diff,omitempty"`        // differences from the base version
+	Changes       []string          `json:"changes,omitempty"`     // edits made in the draft
+	PublishedAt   *time.Time        `json:"published_at,omitempty"`
 	CreatedAt     time.Time         `json:"created_at"`
 }
 
@@ -235,6 +299,9 @@ type SignalGroup struct {
 	Type      string  `json:"type"` // traffic, pedestrian, bicycle
 	Links     []int   `json:"links"`
 	MinGreenS float64 `json:"min_green_s,omitempty"` // 0 = scenario default
+	// Per-group overrides of the scenario timing (INT-03); 0 = default.
+	AmberS     float64 `json:"amber_s,omitempty"`
+	ClearanceS float64 `json:"clearance_s,omitempty"` // pedestrian clearance
 }
 
 // Stage is a set of non-conflicting signal groups that run green together.
@@ -247,6 +314,13 @@ type Stage struct {
 	GreenState string   `json:"green_state"`
 	MinGreenS  float64  `json:"min_green_s,omitempty"`
 	MaxGreenS  float64  `json:"max_green_s,omitempty"`
+	// Demand-dependent stages run only when a demand source has called
+	// them (SIG-04, INT-05); extension detectors and gap time are for
+	// vehicle-actuated strategies.
+	DemandDependent    bool     `json:"demand_dependent,omitempty"`
+	DemandDetectors    []string `json:"demand_detectors,omitempty"`
+	ExtensionDetectors []string `json:"extension_detectors,omitempty"`
+	GapS               float64  `json:"gap_s,omitempty"`
 }
 
 type PlanStage struct {
@@ -284,6 +358,19 @@ type Detector struct {
 	Auto    bool    `json:"auto"`
 }
 
+// SimType is the SUMO detector used to simulate a detector type: E3
+// entry-exit detectors are approximated by a lane-area detector over their
+// length, push buttons by a loop.
+func (d Detector) SimType() string {
+	switch d.Type {
+	case "e2", "e3":
+		return "e2"
+	case "e1", "button":
+		return "e1"
+	}
+	return ""
+}
+
 type Phase struct {
 	DurationS float64 `json:"duration_s"`
 	State     string  `json:"state"`
@@ -315,9 +402,15 @@ type Intersection struct {
 	Stages          []Stage         `json:"stages"`
 	Plans           []Plan          `json:"plans"`
 	Schedule        []ScheduleEntry `json:"schedule"`
-	Detectors       []Detector      `json:"detectors"`
-	Timing          *TimingDefaults `json:"timing_overrides,omitempty"`
-	Original        Program         `json:"original_program"`
+	// Transitions lists permitted stage moves (INT-06); empty permits all.
+	Transitions map[string][]string `json:"transitions,omitempty"`
+	// Intergreens are explicit minimum times (s) from the end of one
+	// group's green to the start of another's (INT-04). Pairs not listed
+	// use amber plus all-red from the scenario timing.
+	Intergreens map[string]map[string]float64 `json:"intergreens,omitempty"`
+	Detectors   []Detector                    `json:"detectors"`
+	Timing      *TimingDefaults               `json:"timing_overrides,omitempty"`
+	Original    Program                       `json:"original_program"`
 }
 
 // StageByID returns the stage with id, or nil.
@@ -353,14 +446,59 @@ type DemandSettings struct {
 	TargetVC    float64        `json:"target_vc"`
 	Mix         []VehicleShare `json:"vehicle_mix"`
 	RoutesFile  string         `json:"routes_file"`
-	TripsFile   string         `json:"trips_file"`
-	Seed        int64          `json:"seed"`
+	// RunScale multiplies the demand when running (SUMO --scale); 0 = 1.
+	RunScale  float64 `json:"run_scale,omitempty"`
+	TripsFile string  `json:"trips_file"`
+	Seed      int64   `json:"seed"`
 	// CapacityFactor is the thinning applied so the busiest signalized
 	// approach lanes run at the target degree of saturation (DEM-01).
 	CapacityFactor float64 `json:"capacity_factor"`
 	Trips          int     `json:"trips"`
 	Vehicles       int     `json:"vehicles"`
 	Calibrated     bool    `json:"calibrated"`
+
+	// Profile weights generated departures per 15-minute interval of the
+	// simulation window (DEM-10); empty = flat.
+	Profile []float64 `json:"profile,omitempty"`
+	// Types overrides vehicle type parameters and adds types (DEM-09).
+	Types []VehicleTypeSpec `json:"vehicle_types,omitempty"`
+	// Flows added at run time: drawn routes (DEM-07) and entry flows
+	// (DEM-06), each with vehicles per hour per 15-minute interval.
+	Routes  []RouteFlow `json:"routes,omitempty"`
+	Entries []EntryFlow `json:"entries,omitempty"`
+}
+
+// VehicleTypeSpec is an editable vehicle type (DEM-09).
+type VehicleTypeSpec struct {
+	ID            string  `json:"id"`
+	Class         string  `json:"class"` // SUMO vClass
+	LengthM       float64 `json:"length_m"`
+	WidthM        float64 `json:"width_m"`
+	MaxSpeedMS    float64 `json:"max_speed_ms"`
+	Accel         float64 `json:"accel"`
+	Decel         float64 `json:"decel"`
+	Sigma         float64 `json:"sigma"` // driver imperfection 0..1
+	EmissionClass string  `json:"emission_class,omitempty"`
+	Color         string  `json:"color,omitempty"`
+}
+
+// RouteFlow is a route drawn on the map: SUMO routes between the clicked
+// edges (from, via, to) at insertion.
+type RouteFlow struct {
+	ID    string    `json:"id"`
+	Name  string    `json:"name"`
+	Edges []string  `json:"edges"`
+	Type  string    `json:"type"`
+	VPH   []float64 `json:"vph"` // per 15-minute interval from the simulation begin
+}
+
+// EntryFlow adds vehicles at an entry, spread over the network's exits
+// unless To is set.
+type EntryFlow struct {
+	Edge string    `json:"edge"`
+	Type string    `json:"type"`
+	To   string    `json:"to,omitempty"`
+	VPH  []float64 `json:"vph"`
 }
 
 type SimSettings struct {
@@ -368,6 +506,9 @@ type SimSettings struct {
 	ControlIntervalS float64 `json:"control_interval_s"`
 	Seed             int64   `json:"seed"`
 	TeleportS        int     `json:"time_to_teleport_s"`
+	// ReroutingShare is the share of vehicles that reroute around
+	// congestion (DEM-12, SUMO rerouting device).
+	ReroutingShare float64 `json:"rerouting_share,omitempty"`
 }
 
 func (s SimSettings) Validate() error {
@@ -378,6 +519,8 @@ func (s SimSettings) Validate() error {
 		return errors.New("control interval must be at least one step and at most 5 s")
 	case s.TeleportS < 0 || s.TeleportS > 3600:
 		return errors.New("teleport time must be between 0 and 3600 s")
+	case s.ReroutingShare < 0 || s.ReroutingShare > 1:
+		return errors.New("rerouting share must be between 0 and 100%")
 	}
 	return nil
 }
@@ -385,26 +528,182 @@ func (s SimSettings) Validate() error {
 // Scenario is a runnable combination of network version, demand, control,
 // timing defaults and simulation parameters (SCN-01).
 type Scenario struct {
-	ID            string         `json:"id"`
-	Tenant        string         `json:"-"`
-	Scope         string         `json:"-"`
-	NetworkID     string         `json:"network_id"`
-	Name          string         `json:"name"`
-	Description   string         `json:"description"`
-	Revision      int64          `json:"revision"`
-	VersionNumber int            `json:"version_number"`
-	Date          string         `json:"date,omitempty"` // YYYY-MM-DD; day type derived when set
-	DayType       string         `json:"day_type"`       // weekday, saturday, sunday, holiday
-	StartTime     string         `json:"start_time"`     // HH:MM, start of measurement
-	DurationS     int            `json:"duration_s"`
-	WarmupS       int            `json:"warmup_s"`
-	Demand        DemandSettings `json:"demand"`
-	Timing        TimingDefaults `json:"timing"`
-	Sim           SimSettings    `json:"sim"`
-	Tags          []string       `json:"tags"`
-	Observability string         `json:"observability"`
-	CreatedAt     time.Time      `json:"created_at"`
-	UpdatedAt     time.Time      `json:"updated_at"`
+	ID            string          `json:"id"`
+	Tenant        string          `json:"-"`
+	Scope         string          `json:"-"`
+	NetworkID     string          `json:"network_id"`
+	Name          string          `json:"name"`
+	Description   string          `json:"description"`
+	Revision      int64           `json:"revision"`
+	VersionNumber int             `json:"version_number"`
+	Date          string          `json:"date,omitempty"` // YYYY-MM-DD; day type derived when set
+	DayType       string          `json:"day_type"`       // weekday, saturday, sunday, holiday
+	StartTime     string          `json:"start_time"`     // HH:MM, start of measurement
+	DurationS     int             `json:"duration_s"`
+	WarmupS       int             `json:"warmup_s"`
+	Demand        DemandSettings  `json:"demand"`
+	Timing        TimingDefaults  `json:"timing"`
+	Sim           SimSettings     `json:"sim"`
+	Tags          []string        `json:"tags"`
+	Observability string          `json:"observability"`
+	Incidents     []Incident      `json:"incidents,omitempty"`
+	Control       ControlSettings `json:"control"`
+	Variants      []Variant       `json:"variants,omitempty"`
+	// Derived scenarios (SCN-03): sections listed in Overrides are this
+	// scenario's own; all others come from the parent, so changes to the
+	// parent flow to children.
+	ParentID  string    `json:"parent_id,omitempty"`
+	Overrides []string  `json:"overrides,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// Adapter is a registered external control adapter (CTL-05, CTL-12). Its
+// key is stored only as a hash, outside this document.
+type Adapter struct {
+	ID          string    `json:"id"` // also the NATS subject token
+	Tenant      string    `json:"-"`
+	Name        string    `json:"name"`
+	Description string    `json:"description,omitempty"`
+	Enabled     bool      `json:"enabled"`
+	KeyHint     string    `json:"key_hint"` // first characters of the key, for recognition
+	CreatedBy   string    `json:"created_by"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+// Variant is one control configuration to compare (SCN-06).
+type Variant struct {
+	Name    string          `json:"name"`
+	Control ControlSettings `json:"control"`
+}
+
+// Scenario sections a derived scenario can override.
+var ScenarioSections = []string{"window", "demand", "timing", "sim", "control", "incidents", "observability", "variants"}
+
+// Inherit returns child with every section it does not override taken
+// from parent (already resolved). Identity, tags and lineage stay the
+// child's.
+func Inherit(parent, child *Scenario) *Scenario {
+	out := *child
+	own := map[string]bool{}
+	for _, o := range child.Overrides {
+		own[o] = true
+	}
+	if !own["window"] {
+		out.Date, out.DayType, out.StartTime, out.DurationS, out.WarmupS = parent.Date, parent.DayType, parent.StartTime, parent.DurationS, parent.WarmupS
+	}
+	if !own["demand"] {
+		out.Demand = parent.Demand
+	}
+	if !own["timing"] {
+		out.Timing = parent.Timing
+	}
+	if !own["sim"] {
+		out.Sim = parent.Sim
+	}
+	if !own["control"] {
+		out.Control = parent.Control
+	}
+	if !own["incidents"] {
+		out.Incidents = parent.Incidents
+	}
+	if !own["observability"] {
+		out.Observability = parent.Observability
+	}
+	if !own["variants"] {
+		out.Variants = parent.Variants
+	}
+	out.VersionNumber = parent.VersionNumber
+	return &out
+}
+
+// ControlSettings assigns control to intersections (SCN-05, CTL-10).
+type ControlSettings struct {
+	// Default applies to intersections without an assignment: fixed_time,
+	// a built-in strategy, or an adapter ID.
+	Default     string              `json:"default,omitempty"`
+	Assignments []ControlAssignment `json:"assignments,omitempty"`
+	Sync        string              `json:"sync,omitempty"`         // lockstep (default) or realtime
+	DeadlineS   float64             `json:"deadline_s,omitempty"`   // lockstep wait per tick, default 2
+	MissedLimit int                 `json:"missed_limit,omitempty"` // consecutive misses before fallback, default 3
+}
+
+type ControlAssignment struct {
+	Intersection string `json:"intersection"` // intersection ID
+	Controller   string `json:"controller"`   // fixed_time, built-in name or adapter ID
+}
+
+// ControllerFor returns who controls an intersection.
+func (c ControlSettings) ControllerFor(intersectionID string) string {
+	for _, a := range c.Assignments {
+		if a.Intersection == intersectionID {
+			return a.Controller
+		}
+	}
+	if c.Default != "" {
+		return c.Default
+	}
+	return "fixed_time"
+}
+
+// Incident types (INC-02).
+const (
+	IncLaneClosure   = "lane_closure"
+	IncRoadClosure   = "road_closure"
+	IncSpeedLimit    = "speed_restriction"
+	IncAccident      = "accident"
+	IncStalled       = "stalled_vehicle"
+	IncSignalFailure = "signal_failure"
+	IncDetectorFault = "detector_fault"
+	IncCommsFailure  = "comms_failure"
+	IncDemandSurge   = "demand_surge"
+	IncWeather       = "weather"
+	IncEmergency     = "emergency_vehicle"
+)
+
+// Incident is a planned or ad-hoc disruption (INC-01, INC-02). StartS is
+// seconds after the scenario's measurement start (negative = during
+// warm-up); DurationS 0 lasts to the end of the run.
+type Incident struct {
+	ID        string  `json:"id"`
+	Type      string  `json:"type"`
+	Name      string  `json:"name,omitempty"`
+	StartS    float64 `json:"start_s"`
+	DurationS float64 `json:"duration_s,omitempty"`
+	// Where: edges (closures, speed limits, weather area), lanes (lane
+	// closures, accidents), an intersection (signal or comms failure), a
+	// detector (detector fault).
+	Edges        []string `json:"edges,omitempty"`
+	Lanes        []string `json:"lanes,omitempty"`
+	PosM         float64  `json:"pos_m,omitempty"`
+	Intersection string   `json:"intersection,omitempty"`
+	Detector     string   `json:"detector,omitempty"`
+	// What: speed limit (m/s), fault mode (stuck_on, stuck_off,
+	// intermittent, noisy, bias; dark or flashing for signals), value (bias
+	// factor, noise, drop probability; weather speed factor), extra flow.
+	SpeedMS       float64  `json:"speed_ms,omitempty"`
+	Mode          string   `json:"mode,omitempty"`
+	Value         float64  `json:"value,omitempty"`
+	VehPerHour    float64  `json:"veh_per_hour,omitempty"`
+	HeadwayFactor float64  `json:"headway_factor,omitempty"` // weather
+	ToEdge        string   `json:"to_edge,omitempty"`
+	ExemptClasses []string `json:"exempt_classes,omitempty"`
+	Lon           float64  `json:"lon,omitempty"`
+	Lat           float64  `json:"lat,omitempty"`
+	Source        string   `json:"source,omitempty"` // planned or adhoc
+	CreatedBy     string   `json:"created_by,omitempty"`
+}
+
+// Fault is an injected field fault (FLT-01..03): a detector stuck on or off,
+// intermittent, noisy or biased; a site losing communications; or signals
+// going dark. Times are simulation seconds after midnight; ToS 0 = to the end.
+type Fault struct {
+	Kind   string  `json:"kind"`
+	Target string  `json:"target"` // detector ID, or intersection ID
+	FromS  float64 `json:"from_s"`
+	ToS    float64 `json:"to_s,omitempty"`
+	Value  float64 `json:"value,omitempty"` // bias factor, noise std-dev or drop probability
 }
 
 // StartSeconds returns the simulation begin time in seconds after midnight
@@ -519,6 +818,11 @@ type Run struct {
 	State            string          `json:"state"`
 	Seed             int64           `json:"seed"`
 	PID              int             `json:"-"`
+	Pinned           bool            `json:"pinned"`              // kept beyond the retention period (RES-08); stored in its own column
+	Incidents        []Incident      `json:"incidents,omitempty"` // ad-hoc, added during the run
+	BatchID          string          `json:"batch_id,omitempty"`
+	Variant          string          `json:"variant,omitempty"`
+	OnDraft          bool            `json:"on_draft,omitempty"` // ran against an unpublished network version (NET-06)
 	Manifest         json.RawMessage `json:"manifest,omitempty"`
 	Summary          *RunSummary     `json:"summary,omitempty"`
 	Error            string          `json:"error,omitempty"`
@@ -526,6 +830,47 @@ type Run struct {
 	CreatedAt        time.Time       `json:"created_at"`
 	StartedAt        *time.Time      `json:"started_at,omitempty"`
 	EndedAt          *time.Time      `json:"ended_at,omitempty"`
+}
+
+// Batch is a queue of headless runs (SIM-06): a scenario over several seeds
+// and control variants, with common random numbers across variants.
+type Batch struct {
+	ID         string      `json:"id"`
+	Tenant     string      `json:"-"`
+	Scope      string      `json:"-"`
+	NetworkID  string      `json:"network_id"`
+	ScenarioID string      `json:"scenario_id"`
+	Name       string      `json:"name"`
+	State      string      `json:"state"` // queued, running, completed, cancelled, interrupted
+	Items      []BatchItem `json:"items"`
+	CreatedBy  string      `json:"created_by"`
+	CreatedAt  time.Time   `json:"created_at"`
+	EndedAt    *time.Time  `json:"ended_at,omitempty"`
+}
+
+type BatchItem struct {
+	Variant  string  `json:"variant"` // "" = the scenario's own control
+	Seed     int64   `json:"seed"`
+	RunID    string  `json:"run_id,omitempty"`
+	State    string  `json:"state"` // queued, running, completed, failed, cancelled
+	Error    string  `json:"error,omitempty"`
+	Progress float64 `json:"progress"` // 0..1
+	WallS    float64 `json:"wall_s,omitempty"`
+}
+
+// Comparison is a saved run comparison (RES-05).
+type Comparison struct {
+	ID        string   `json:"id"`
+	Tenant    string   `json:"-"`
+	Scope     string   `json:"-"`
+	NetworkID string   `json:"network_id"`
+	Name      string   `json:"name"`
+	RunIDs    []string `json:"run_ids,omitempty"`
+	BatchID   string   `json:"batch_id,omitempty"`
+	Baseline  string   `json:"baseline,omitempty"`
+	Object    string   `json:"object,omitempty"`
+	ObjectID  string   `json:"object_id,omitempty"`
+	CreatedBy string   `json:"created_by"`
 }
 
 type JobStep struct {

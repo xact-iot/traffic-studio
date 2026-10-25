@@ -14,6 +14,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"traffic-studio/internal/control"
+	"traffic-studio/internal/editor"
 
 	"traffic-studio/internal/config"
 	"traffic-studio/internal/files"
@@ -96,7 +98,9 @@ type Service struct {
 	Importer  *importer.Importer
 	Sessions  *session.Manager
 	Tickets   *stream.Tickets
-	Publisher *xact.Publisher // may be nil (development)
+	Publisher *xact.Publisher   // may be nil (development)
+	Adapters  *control.Registry // may be nil (development without NATS)
+	Editor    *editor.Editor
 	Log       *slog.Logger
 	Version   string
 	Ready     func() (bool, map[string]string)
@@ -106,28 +110,63 @@ type Service struct {
 
 // New builds the service and its operation table.
 func New(s *Service) *Service {
+	if s.Editor == nil {
+		s.Editor = &editor.Editor{Store: s.Store, Layout: s.Layout, Tools: s.Tools, Log: s.Log}
+	}
 	s.ops = map[string]operation{
-		"get_status":         {PermView, false, s.getStatus},
-		"list_profiles":      {PermView, false, s.listProfiles},
-		"list_networks":      {PermView, false, s.listNetworks},
-		"get_network":        {PermView, false, s.getNetwork},
-		"import_network":     {PermEngineer, true, s.importNetwork},
-		"cancel_import":      {PermEngineer, true, s.cancelImport},
-		"get_job":            {PermView, false, s.getJob},
-		"update_network":     {PermEngineer, true, s.updateNetwork},
-		"delete_network":     {PermAdmin, true, s.deleteNetwork},
-		"list_intersections": {PermView, false, s.listIntersections},
-		"get_intersection":   {PermView, false, s.getIntersection},
-		"list_scenarios":     {PermView, false, s.listScenarios},
-		"get_scenario":       {PermView, false, s.getScenario},
-		"update_scenario":    {PermEngineer, true, s.updateScenario},
-		"start_session":      {PermOperate, true, s.startSession},
-		"control_session":    {PermOperate, true, s.controlSession},
-		"open_stream":        {PermView, false, s.openStream},
-		"list_runs":          {PermView, false, s.listRuns},
-		"get_run":            {PermView, false, s.getRun},
-		"delete_run":         {PermEngineer, true, s.deleteRun},
-		"get_audit":          {PermAdmin, false, s.getAudit},
+		"get_status":           {PermView, false, s.getStatus},
+		"list_profiles":        {PermView, false, s.listProfiles},
+		"list_networks":        {PermView, false, s.listNetworks},
+		"get_network":          {PermView, false, s.getNetwork},
+		"import_network":       {PermEngineer, true, s.importNetwork},
+		"cancel_import":        {PermEngineer, true, s.cancelImport},
+		"get_job":              {PermView, false, s.getJob},
+		"update_network":       {PermEngineer, true, s.updateNetwork},
+		"delete_network":       {PermAdmin, true, s.deleteNetwork},
+		"list_intersections":   {PermView, false, s.listIntersections},
+		"get_intersection":     {PermView, false, s.getIntersection},
+		"list_scenarios":       {PermView, false, s.listScenarios},
+		"get_scenario":         {PermView, false, s.getScenario},
+		"update_scenario":      {PermEngineer, true, s.updateScenario},
+		"start_session":        {PermOperate, true, s.startSession},
+		"control_session":      {PermOperate, true, s.controlSession},
+		"open_stream":          {PermView, false, s.openStream},
+		"list_runs":            {PermView, false, s.listRuns},
+		"get_run":              {PermView, false, s.getRun},
+		"delete_run":           {PermEngineer, true, s.deleteRun},
+		"get_audit":            {PermAdmin, false, s.getAudit},
+		"list_adapters":        {PermView, false, s.listAdapters},
+		"create_adapter":       {PermAdmin, true, s.createAdapter},
+		"update_adapter":       {PermAdmin, true, s.updateAdapter},
+		"rotate_adapter_key":   {PermAdmin, true, s.rotateAdapterKey},
+		"delete_adapter":       {PermAdmin, true, s.deleteAdapter},
+		"signal_command":       {PermOperate, true, s.signalCommand},
+		"create_scenario":      {PermEngineer, true, s.createScenario},
+		"delete_scenario":      {PermEngineer, true, s.deleteScenario},
+		"start_batch":          {PermOperate, true, s.startBatch},
+		"list_batches":         {PermView, false, s.listBatches},
+		"cancel_batch":         {PermOperate, true, s.cancelBatch},
+		"incident":             {PermOperate, true, s.incidentCommand},
+		"save_run_incidents":   {PermEngineer, true, s.saveRunIncidents},
+		"rerun":                {PermOperate, true, s.rerun},
+		"get_results":          {PermView, false, s.getResults},
+		"compare_runs":         {PermView, false, s.compareRuns},
+		"save_comparison":      {PermOperate, true, s.saveComparison},
+		"list_comparisons":     {PermView, false, s.listComparisons},
+		"delete_comparison":    {PermOperate, true, s.deleteComparison},
+		"pin_run":              {PermOperate, true, s.pinRun},
+		"purge_run_outputs":    {PermEngineer, true, s.purgeRunOutputs},
+		"get_storage":          {PermView, false, s.getStorage},
+		"list_versions":        {PermView, false, s.listVersions},
+		"edit_intersection":    {PermEngineer, true, s.editIntersection},
+		"intersection_details": {PermView, false, s.intersectionDetails},
+		"patch_network":        {PermEngineer, true, s.patchNetwork},
+		"publish_version":      {PermEngineer, true, s.publishVersion},
+		"discard_draft":        {PermEngineer, true, s.discardDraft},
+		"get_edge":             {PermView, false, s.getEdge},
+		"create_corridor":      {PermEngineer, true, s.createCorridor},
+		"delete_corridor":      {PermEngineer, true, s.deleteCorridor},
+		"regenerate_demand":    {PermEngineer, true, s.regenerateDemand},
 	}
 	return s
 }
@@ -237,7 +276,7 @@ func (s *Service) getStatus(ctx context.Context, c Caller, _ json.RawMessage) (a
 		"ready": ready, "checks": checks, "permissions": c.Effective(), "user_id": c.UserID,
 		"sessions": s.Sessions.Active(c.Tenant, c.Scope), "max_sessions": s.Cfg.MaxSessions,
 		"max_import_km2": s.Cfg.MaxImportKM2, "max_upload_mb": s.Cfg.MaxUploadBytes >> 20,
-		"stream_hz": s.Cfg.StreamHz, "default_region": model.DefaultProfileID,
+		"stream_hz": s.Cfg.StreamHz, "default_region": model.DefaultProfileID, "batch_workers": s.Cfg.BatchWorkers,
 	}, nil
 }
 
@@ -428,6 +467,8 @@ func (s *Service) getJob(ctx context.Context, c Caller, raw json.RawMessage) (an
 }
 
 type updateNetworkPayload struct {
+	TimeZone    *string `json:"time_zone"`
+	Region      *string `json:"region"`
 	ID          string  `json:"id"`
 	Revision    int64   `json:"revision"`
 	Name        *string `json:"name"`
@@ -458,6 +499,18 @@ func (s *Service) updateNetwork(ctx context.Context, c Caller, raw json.RawMessa
 			return nil, errf("invalid", "The description is too long.")
 		}
 		n.Description = *p.Description
+	}
+	if p.TimeZone != nil {
+		if _, err := time.LoadLocation(*p.TimeZone); err != nil {
+			return nil, errf("invalid", "Unknown time zone %q.", *p.TimeZone)
+		}
+		n.TimeZone = *p.TimeZone
+	}
+	if p.Region != nil {
+		if _, ok := model.Profiles[*p.Region]; !ok {
+			return nil, errf("invalid", "Unknown region profile %q.", *p.Region)
+		}
+		n.Region = *p.Region
 	}
 	if err := s.Store.UpdateNetwork(ctx, n, p.Revision); err != nil {
 		return nil, err
@@ -593,111 +646,6 @@ func (s *Service) getIntersection(ctx context.Context, c Caller, raw json.RawMes
 
 type networkRef struct {
 	NetworkID string `json:"network_id"`
-}
-
-func (s *Service) listScenarios(ctx context.Context, c Caller, raw json.RawMessage) (any, error) {
-	var p networkRef
-	if err := decode(raw, &p); err != nil {
-		return nil, err
-	}
-	if _, err := s.Store.GetNetwork(ctx, c.Tenant, c.Scope, p.NetworkID); err != nil {
-		return nil, err
-	}
-	list, err := s.Store.ListScenarios(ctx, c.Tenant, c.Scope, p.NetworkID)
-	return map[string]any{"scenarios": list}, err
-}
-
-func (s *Service) getScenario(ctx context.Context, c Caller, raw json.RawMessage) (any, error) {
-	id, err := s.needID(raw)
-	if err != nil {
-		return nil, err
-	}
-	return s.Store.GetScenario(ctx, c.Tenant, c.Scope, id)
-}
-
-type scenarioChanges struct {
-	Name        *string               `json:"name"`
-	Description *string               `json:"description"`
-	DayType     *string               `json:"day_type"`
-	Date        *string               `json:"date"`
-	StartTime   *string               `json:"start_time"`
-	DurationS   *int                  `json:"duration_s"`
-	WarmupS     *int                  `json:"warmup_s"`
-	Timing      *model.TimingDefaults `json:"timing"`
-	Seed        *int64                `json:"seed"`
-	StepLengthS *float64              `json:"step_length_s"`
-	TeleportS   *int                  `json:"time_to_teleport_s"`
-	Tags        *[]string             `json:"tags"`
-}
-
-type updateScenarioPayload struct {
-	ID       string          `json:"id"`
-	Revision int64           `json:"revision"`
-	Changes  scenarioChanges `json:"changes"`
-}
-
-func (s *Service) updateScenario(ctx context.Context, c Caller, raw json.RawMessage) (any, error) {
-	var p updateScenarioPayload
-	if err := decode(raw, &p); err != nil {
-		return nil, err
-	}
-	sc, err := s.Store.GetScenario(ctx, c.Tenant, c.Scope, p.ID)
-	if err != nil {
-		return nil, err
-	}
-	if p.Revision != sc.Revision {
-		return nil, store.ErrConflict
-	}
-	ch := p.Changes
-	// The time window is fixed by the generated demand until the demand
-	// editor (P2) can regenerate it.
-	if (ch.StartTime != nil && *ch.StartTime != sc.StartTime) || (ch.DurationS != nil && *ch.DurationS != sc.DurationS) || (ch.WarmupS != nil && *ch.WarmupS != sc.WarmupS) {
-		return nil, errf("invalid", "The time window is tied to the generated demand. Changing it needs new demand, which arrives with the demand editor.")
-	}
-	if ch.Name != nil {
-		sc.Name = strings.TrimSpace(*ch.Name)
-	}
-	if ch.Description != nil {
-		sc.Description = *ch.Description
-	}
-	if ch.DayType != nil {
-		sc.DayType = *ch.DayType
-	}
-	if ch.Date != nil {
-		sc.Date = *ch.Date
-	}
-	if ch.Timing != nil {
-		sc.Timing = *ch.Timing
-	}
-	if ch.Seed != nil {
-		sc.Sim.Seed = *ch.Seed
-	}
-	if ch.StepLengthS != nil {
-		sc.Sim.StepLengthS = *ch.StepLengthS
-		if sc.Sim.ControlIntervalS < sc.Sim.StepLengthS {
-			sc.Sim.ControlIntervalS = sc.Sim.StepLengthS
-		}
-	}
-	if ch.TeleportS != nil {
-		sc.Sim.TeleportS = *ch.TeleportS
-	}
-	if ch.Tags != nil {
-		if len(*ch.Tags) > 20 {
-			return nil, errf("invalid", "At most 20 tags.")
-		}
-		sc.Tags = *ch.Tags
-	}
-	if len(sc.Description) > 2000 {
-		return nil, errf("invalid", "The description is too long.")
-	}
-	if err := sc.Validate(); err != nil {
-		return nil, errf("invalid", "%v", err)
-	}
-	if err := s.Store.UpdateScenario(ctx, sc, p.Revision); err != nil {
-		return nil, err
-	}
-	s.audit(ctx, c, "update_scenario", sc.ID, "ok", fmt.Sprintf("revision %d", sc.Revision))
-	return sc, nil
 }
 
 type startPayload struct {

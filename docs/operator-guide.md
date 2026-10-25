@@ -37,6 +37,7 @@ go build -o build/traffic-studio ./cmd/traffic-studio
 1. Copy the manifest and widget into XACT's plugin directory:
    - `plugins/applications/traffic.json` → `PLUGIN_DIR/applications/traffic.json`
    - `plugins/widgets/traffic-studio/traffic-studio.js` → `PLUGIN_DIR/widgets/traffic-studio.js`
+   - `plugins/map-layer/traffic-live.js` → `PLUGIN_DIR/map-layer/traffic-live.js`. This is required: it is the live module the widget uses, and it also adds the **Traffic (live simulation)** layer type to XACT's Area Map.
 2. Replace `default` in the manifest's service subjects with your tenant and scope when they differ.
 3. In the XACT server's `.env`, set `TRAFFIC_NATS_PASSWORD` to a long random secret. The service uses the same value.
 4. Restart XACT. It loads service accounts at startup.
@@ -61,6 +62,19 @@ go build -o build/traffic-studio ./cmd/traffic-studio
 
 When the widget or manifest changes, copy the files again and hard-refresh. Restart XACT when the manifest's service account or `http` block changes.
 
+The service account's permissions cover:
+
+- the operations;
+- RTDB ingest and delete under `TRAFFIC`;
+- control adapters' hello messages on `…traffic.<scope>.ingest.*`, and tick requests to adapters on `…request.*`;
+- XACT events on `xact.internal.event_request.<tenant>.traffic`.
+
+Events need the XACT application event relay (XACT branch `traffic-studio`). Without it, XACT rejects the manifest's event subject, so install both together.
+
+**Area Map layer.** In an Area Map widget, add a layer of item type *plugin*, plugin type **Traffic (live simulation)**, and enter the network's name. The layer shows that network's running simulation: vehicles, signal heads, congestion and incidents. It needs the `view` permission.
+
+**Control adapters.** Each external adapter needs its own NATS account in the manifest's `services` list and a password variable in XACT's environment. Registering the adapter in Traffic Studio shows the exact block to add. Restart XACT afterwards. See [cap/README.md](cap/README.md).
+
 ## 4. Configure the service
 
 Copy `.env.example` to `.env`, then restrict it with `chmod 600 .env`. The main settings:
@@ -83,7 +97,9 @@ Copy `.env.example` to `.env`, then restrict it with `chmod 600 .env`. The main 
 | `TRAFFIC_STREAM_HZ` | `4` | Default live frame rate |
 | `TRAFFIC_ALLOWED_ORIGINS` | the origin of `XACT_API_URL` | Origins allowed to open the live WebSocket. Set it to the public XACT origin, such as `https://xact.example.org`. |
 | `TRAFFIC_PUBLIC_WS_URL` | the proxied `/xact/traffic/ws` | Only for direct connections; must be `wss://` in production |
-| `TRAFFIC_IDLE_PAUSE`, `TRAFFIC_IDLE_STOP` | `10m`, `2h` | Unwatched sessions pause, then stop |
+| `TRAFFIC_IDLE_PAUSE`, `TRAFFIC_IDLE_STOP` | `10m`, `2h` | Unwatched sessions pause, then stop (batch runs are never idle-stopped) |
+| `TRAFFIC_BATCH_WORKERS` | CPUs − 2 | Headless batch runs at a time; separate from `TRAFFIC_MAX_SESSIONS` |
+| `TRAFFIC_EVENT_NOTIFICATION_ID` | `0` | XACT notification profile attached to Traffic Studio events; 0 logs events without notifying |
 | `TRAFFIC_LOG_FORMAT`, `TRAFFIC_LOG_LEVEL` | `text`, `info` | Use `json` for log collectors |
 
 The service refuses to start with an invalid configuration and lists every problem.

@@ -49,17 +49,19 @@ type sent struct {
 }
 
 type client struct {
-	conn    *websocket.Conn
-	hub     *Hub
-	runID   string
-	claims  Claims
-	ctx     context.Context
-	cancel  context.CancelFunc
-	events  chan live.Event
-	mu      sync.Mutex
-	vp      viewport
-	hz      int
-	keyNeed bool
+	conn      *websocket.Conn
+	hub       *Hub
+	runID     string
+	claims    Claims
+	ctx       context.Context
+	cancel    context.CancelFunc
+	events    chan live.Event
+	fresh     chan struct{} // signalled when the run publishes a frame
+	forceSend bool          // the view changed: send the current frame again
+	mu        sync.Mutex
+	vp        viewport
+	hz        int
+	keyNeed   bool
 
 	// writer state
 	known     map[int]bool // keys whose names the client has
@@ -71,6 +73,7 @@ type client struct {
 	lastStat  time.Time
 	lastSeq   uint64
 	typesSent bool
+	incSent   string
 	origin    [2]float64
 	frameN    uint64
 }
@@ -100,11 +103,23 @@ func (c *client) write(v any) error {
 // run writes frames at the client's rate until the connection ends. A slow
 // connection simply sees fewer frames: each tick takes the newest frame, and
 // a write that cannot complete forces a key frame next time.
+// notify wakes the writer without blocking the publisher.
+func (c *client) notify() {
+	select {
+	case c.fresh <- struct{}{}:
+	default:
+	}
+}
+
+// run sends each newly published frame as soon as it appears, at most hz
+// times a second. Following the publisher instead of a separate timer keeps
+// frame spacing even; the two timers drifting apart made gaps alternate
+// between short and long, which showed as stop-start motion.
 func (c *client) run() {
+	var lastSent time.Time
+	keepalive := time.NewTicker(time.Second)
+	defer keepalive.Stop()
 	for {
-		c.mu.Lock()
-		hz := c.hz
-		c.mu.Unlock()
 		select {
 		case <-c.ctx.Done():
 			return
@@ -114,13 +129,26 @@ func (c *client) run() {
 				return
 			}
 			continue
-		case <-time.After(time.Second / time.Duration(hz)):
+		case <-c.fresh:
+		case <-keepalive.C: // status refresh while paused or between frames
+		}
+		c.mu.Lock()
+		hz, force := c.hz, c.forceSend
+		c.forceSend = false
+		c.mu.Unlock()
+		if wait := time.Second/time.Duration(hz) - time.Since(lastSent); wait > 0 {
+			select {
+			case <-c.ctx.Done():
+				return
+			case <-time.After(wait):
+			}
 		}
 		f := c.hub.Latest(c.runID)
-		if f == nil || f.Seq == c.lastSeq {
+		if f == nil || (f.Seq == c.lastSeq && !force) {
 			continue
 		}
 		c.lastSeq = f.Seq
+		lastSent = time.Now()
 		if err := c.writeFrame(f); err != nil {
 			c.cancel()
 			return
@@ -151,6 +179,12 @@ func (c *client) writeFrame(f *live.Frame) error {
 	}
 	if err := c.writeSignals(f, now); err != nil {
 		return err
+	}
+	if inc, _ := json.Marshal(f.Incidents); string(inc) != c.incSent {
+		if err := c.write(map[string]any{"t": "inc", "v": ProtocolVersion, "time": f.SimTime, "incidents": f.Incidents}); err != nil {
+			return err
+		}
+		c.incSent = string(inc)
 	}
 	if now.Sub(c.lastLinks) >= time.Second {
 		if err := c.writeLinks(f); err != nil {

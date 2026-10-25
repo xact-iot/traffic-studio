@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"traffic-studio/internal/field"
 	"traffic-studio/internal/geo"
 	"traffic-studio/internal/model"
 	"traffic-studio/internal/stream"
@@ -114,6 +115,41 @@ func TestSessionLifecycle(t *testing.T) {
 	if err != nil || st.SimTime-before < 0.99 || st.SimTime-before > 1.01 {
 		t.Fatalf("step advanced %.2f s: %v", st.SimTime-before, err)
 	}
+	// Manual control of one intersection (CTL-08): stage commands go through
+	// the controller's safety rules; strategies are refused while a user
+	// holds it.
+	var ctl *model.Intersection
+	for i := range inters {
+		if inters[i].Controllable && len(inters[i].Stages) > 1 {
+			ctl = &inters[i]
+			break
+		}
+	}
+	target := ctl.Stages[len(ctl.Stages)-1].ID
+	r, err := m.Signal(ctx, "default", "default", run.ID, "tester", true, field.Command{Site: ctl.ID, Action: field.GotoStage, Stage: target})
+	if err != nil || r.Status == "rejected" {
+		t.Fatalf("manual command: %+v %v", r, err)
+	}
+	if r, _ := m.Signal(ctx, "default", "default", run.ID, "strategy", false, field.Command{Site: ctl.ID, Action: field.Release}); r.Reason != "manual_control" {
+		t.Fatalf("a strategy must not release manual control: %+v", r)
+	}
+	for i := 0; i < 130 && m.Hub.Latest(run.ID).Signals[ctl.TLID].Stage != target; i++ {
+		m.Control(ctx, "default", "default", run.ID, "step", 0, "tester")
+	}
+	if sg := m.Hub.Latest(run.ID).Signals[ctl.TLID]; sg.Stage != target || sg.Mode != "manual" {
+		t.Fatalf("manual stage not reached: %+v", sg)
+	}
+	if r, _ := m.Signal(ctx, "default", "default", run.ID, "tester", true, field.Command{Site: ctl.ID, Action: field.Release}); r.Status != "accepted" {
+		t.Fatalf("release: %+v", r)
+	}
+	// Step N seconds and jump to a time (SIM-03).
+	before = m.Hub.Latest(run.ID).Status.SimTime
+	if st, err := m.Control(ctx, "default", "default", run.ID, "step", 10, "tester"); err != nil || st.SimTime-before < 9.99 || st.SimTime-before > 10.01 {
+		t.Fatalf("step 10 s advanced %.2f: %v", st.SimTime-before, err)
+	}
+	if st, err := m.Control(ctx, "default", "default", run.ID, "jump", before+300, "tester"); err != nil || st.SimTime < before+300-0.01 || st.State != model.RunPaused {
+		t.Fatalf("jump: %+v %v", st, err)
+	}
 	if _, err := m.Control(ctx, "default", "default", run.ID, "speed", 0, "tester"); err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +186,7 @@ func TestSessionLifecycle(t *testing.T) {
 	for _, ev := range events {
 		kinds[ev.Kind] = true
 	}
-	for _, k := range []string{"started", "paused", "resumed", "speed", "completed"} {
+	for _, k := range []string{"started", "paused", "resumed", "speed", "completed", "manual_control"} {
 		if !kinds[k] {
 			t.Errorf("missing run event %s", k)
 		}
@@ -162,7 +198,13 @@ func TestSessionLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	done2 := waitState(t, e, run2.ID, model.RunCompleted, model.RunFailed)
-	a, b := *done.Summary, *done2.Summary
+	// The first run had manual control, so compare two untouched runs.
+	run3, err := m.Start(ctx, "default", "default", e.Network.DefaultScenario, "tester", StartOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done3 := waitState(t, e, run3.ID, model.RunCompleted, model.RunFailed)
+	a, b := *done2.Summary, *done3.Summary
 	if a.Trips != b.Trips || a.MeanTravelTimeS != b.MeanTravelTimeS || a.VKT != b.VKT || a.Teleports != b.Teleports {
 		t.Fatalf("same seed gave different results:\n%+v\n%+v", a, b)
 	}

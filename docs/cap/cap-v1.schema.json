@@ -1,0 +1,758 @@
+{
+  "$defs": {
+    "Approach": {
+      "properties": {
+        "edge": {
+          "type": "string"
+        },
+        "mean_speed_ms": {
+          "type": "number"
+        },
+        "queue_veh": {
+          "type": "integer"
+        },
+        "vehicles": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "edge",
+        "vehicles",
+        "queue_veh",
+        "mean_speed_ms"
+      ],
+      "type": "object"
+    },
+    "Capabilities": {
+      "properties": {
+        "aspects": {
+          "type": "boolean"
+        },
+        "detectors": {
+          "type": "boolean"
+        },
+        "extend": {
+          "type": "boolean"
+        },
+        "ground_truth": {
+          "type": "boolean"
+        },
+        "hold": {
+          "type": "boolean"
+        },
+        "plan_select": {
+          "type": "boolean"
+        },
+        "stage_control": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "stage_control",
+        "hold",
+        "extend",
+        "plan_select",
+        "detectors",
+        "aspects",
+        "ground_truth"
+      ],
+      "type": "object"
+    },
+    "Command": {
+      "properties": {
+        "action": {
+          "enum": [
+            "goto_stage",
+            "hold",
+            "release",
+            "extend",
+            "set_plan"
+          ],
+          "type": "string"
+        },
+        "intersection": {
+          "type": "string"
+        },
+        "plan": {
+          "type": "string"
+        },
+        "seconds": {
+          "type": "number"
+        },
+        "stage": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "intersection",
+        "action"
+      ],
+      "type": "object"
+    },
+    "CommandResult": {
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "applies_in_s": {
+          "type": "number"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "seq": {
+          "type": "integer"
+        },
+        "status": {
+          "enum": [
+            "accepted",
+            "deferred",
+            "rejected"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "seq",
+        "action",
+        "status"
+      ],
+      "type": "object"
+    },
+    "Commands": {
+      "properties": {
+        "commands": {
+          "items": {
+            "$ref": "#/$defs/Command"
+          },
+          "type": "array"
+        },
+        "seq": {
+          "type": "integer"
+        },
+        "type": {
+          "enum": [
+            "commands"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "seq",
+        "commands"
+      ],
+      "type": "object"
+    },
+    "Describe": {
+      "properties": {
+        "begin_s": {
+          "type": "number"
+        },
+        "end_s": {
+          "type": "number"
+        },
+        "intersections": {
+          "items": {
+            "$ref": "#/$defs/IntersectionDesc"
+          },
+          "type": "array"
+        },
+        "interval_s": {
+          "type": "number"
+        },
+        "observability": {
+          "enum": [
+            "detectors_only",
+            "ground_truth"
+          ],
+          "type": "string"
+        },
+        "protocol": {
+          "type": "string"
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "scenario_id": {
+          "type": "string"
+        },
+        "seed": {
+          "type": "integer"
+        },
+        "sync": {
+          "enum": [
+            "lockstep",
+            "realtime"
+          ],
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "describe"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "protocol",
+        "run_id",
+        "scenario_id",
+        "seed",
+        "sync",
+        "interval_s",
+        "observability",
+        "begin_s",
+        "end_s",
+        "intersections"
+      ],
+      "type": "object"
+    },
+    "DetectorDesc": {
+      "properties": {
+        "groups": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "lane": {
+          "type": "string"
+        },
+        "length_m": {
+          "type": "number"
+        },
+        "pos_m": {
+          "type": "number"
+        },
+        "purpose": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "lane",
+        "pos_m",
+        "purpose"
+      ],
+      "type": "object"
+    },
+    "DetectorTick": {
+      "properties": {
+        "count": {
+          "type": "integer"
+        },
+        "fault": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "occupancy": {
+          "type": "number"
+        },
+        "presence": {
+          "type": "boolean"
+        },
+        "speed_ms": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "count",
+        "occupancy",
+        "presence",
+        "speed_ms"
+      ],
+      "type": "object"
+    },
+    "End": {
+      "properties": {
+        "reason": {
+          "type": "string"
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "end"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "run_id"
+      ],
+      "type": "object"
+    },
+    "GroupDesc": {
+      "properties": {
+        "approach": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "lanes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type"
+      ],
+      "type": "object"
+    },
+    "Heartbeat": {
+      "properties": {
+        "adapter_id": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "heartbeat"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "adapter_id"
+      ],
+      "type": "object"
+    },
+    "Hello": {
+      "properties": {
+        "adapter_id": {
+          "type": "string"
+        },
+        "modes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "protocol": {
+          "type": "string"
+        },
+        "requires": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "type": {
+          "enum": [
+            "hello"
+          ],
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "protocol",
+        "adapter_id"
+      ],
+      "type": "object"
+    },
+    "IntersectionDesc": {
+      "properties": {
+        "capabilities": {
+          "$ref": "#/$defs/Capabilities"
+        },
+        "detectors": {
+          "items": {
+            "$ref": "#/$defs/DetectorDesc"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "lat": {
+          "type": "number"
+        },
+        "lon": {
+          "type": "number"
+        },
+        "name": {
+          "type": "string"
+        },
+        "neighbours": {
+          "items": {
+            "$ref": "#/$defs/Neighbour"
+          },
+          "type": "array"
+        },
+        "plans": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "signal_groups": {
+          "items": {
+            "$ref": "#/$defs/GroupDesc"
+          },
+          "type": "array"
+        },
+        "stages": {
+          "items": {
+            "$ref": "#/$defs/StageDesc"
+          },
+          "type": "array"
+        },
+        "timing": {
+          "$ref": "#/$defs/Timing"
+        },
+        "transitions": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "id",
+        "lon",
+        "lat",
+        "signal_groups",
+        "stages",
+        "detectors",
+        "timing",
+        "capabilities"
+      ],
+      "type": "object"
+    },
+    "IntersectionTick": {
+      "properties": {
+        "approaches": {
+          "items": {
+            "$ref": "#/$defs/Approach"
+          },
+          "type": "array"
+        },
+        "detectors": {
+          "items": {
+            "$ref": "#/$defs/DetectorTick"
+          },
+          "type": "array"
+        },
+        "faults": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "in_transition": {
+          "type": "boolean"
+        },
+        "last_command": {
+          "$ref": "#/$defs/CommandResult"
+        },
+        "measures": {
+          "$ref": "#/$defs/Measures"
+        },
+        "mode": {
+          "enum": [
+            "adapter",
+            "normal",
+            "fallback",
+            "manual",
+            "off"
+          ],
+          "type": "string"
+        },
+        "next_stage": {
+          "type": "string"
+        },
+        "ped_demands": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "plan": {
+          "type": "string"
+        },
+        "priority": {
+          "items": {
+            "$ref": "#/$defs/PriorityRequest"
+          },
+          "type": "array"
+        },
+        "signal_groups": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "stage": {
+          "type": "string"
+        },
+        "stage_elapsed_s": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "stage",
+        "in_transition",
+        "stage_elapsed_s",
+        "mode",
+        "detectors",
+        "measures"
+      ],
+      "type": "object"
+    },
+    "Measures": {
+      "properties": {
+        "queue_veh": {
+          "type": "integer"
+        },
+        "throughput": {
+          "type": "integer"
+        },
+        "vehicles": {
+          "type": "integer"
+        },
+        "waiting_s": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "queue_veh",
+        "vehicles",
+        "waiting_s",
+        "throughput"
+      ],
+      "type": "object"
+    },
+    "Neighbour": {
+      "properties": {
+        "distance_m": {
+          "type": "number"
+        },
+        "free_flow_s": {
+          "type": "number"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "distance_m",
+        "free_flow_s"
+      ],
+      "type": "object"
+    },
+    "PriorityRequest": {
+      "properties": {
+        "approach": {
+          "type": "string"
+        },
+        "vehicle": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "vehicle",
+        "approach"
+      ],
+      "type": "object"
+    },
+    "Ready": {
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "ready"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    "StageDesc": {
+      "properties": {
+        "groups": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "max_green_s": {
+          "type": "number"
+        },
+        "min_green_s": {
+          "type": "number"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "groups",
+        "min_green_s",
+        "max_green_s"
+      ],
+      "type": "object"
+    },
+    "Tick": {
+      "properties": {
+        "intersections": {
+          "items": {
+            "$ref": "#/$defs/IntersectionTick"
+          },
+          "type": "array"
+        },
+        "interval_s": {
+          "type": "number"
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "seq": {
+          "type": "integer"
+        },
+        "sim_time": {
+          "type": "number"
+        },
+        "type": {
+          "enum": [
+            "tick"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "run_id",
+        "seq",
+        "sim_time",
+        "interval_s",
+        "intersections"
+      ],
+      "type": "object"
+    },
+    "Timing": {
+      "properties": {
+        "all_red_s": {
+          "type": "number"
+        },
+        "amber_s": {
+          "type": "number"
+        },
+        "min_green_s": {
+          "type": "number"
+        },
+        "red_amber_s": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "amber_s",
+        "all_red_s",
+        "red_amber_s",
+        "min_green_s"
+      ],
+      "type": "object"
+    },
+    "Welcome": {
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "heartbeat_s": {
+          "type": "number"
+        },
+        "protocol": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "welcome",
+            "error"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://xact.co.za/schemas/traffic/cap-v1.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Messages between Traffic Studio and external control adapters. Generated from sdk/go/cap; run go test ./sdk/go/cap -update after changing the types.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/Hello"
+    },
+    {
+      "$ref": "#/$defs/Welcome"
+    },
+    {
+      "$ref": "#/$defs/Heartbeat"
+    },
+    {
+      "$ref": "#/$defs/Describe"
+    },
+    {
+      "$ref": "#/$defs/Ready"
+    },
+    {
+      "$ref": "#/$defs/Tick"
+    },
+    {
+      "$ref": "#/$defs/Commands"
+    },
+    {
+      "$ref": "#/$defs/End"
+    }
+  ],
+  "title": "Traffic Studio Control Adapter Protocol cap/1"
+}

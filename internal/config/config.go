@@ -58,6 +58,8 @@ type Config struct {
 	RunRetentionDays int
 	TenantQuotaBytes int64
 	TomTomAPIKey     string
+	// EventNotificationID is the XACT notification profile for events.
+	EventNotificationID int
 
 	AllowedOrigins []string
 	PublicWSURL    string
@@ -126,32 +128,33 @@ func load(get func(string) string) (Config, error) {
 		workers = 1
 	}
 	c := Config{
-		Environment:      strings.ToLower(str("TRAFFIC_ENVIRONMENT", "production")),
-		NATSURL:          str("NATS_URL", "nats://127.0.0.1:4222"),
-		NATSUser:         str("NATS_USER", "app:traffic"),
-		NATSPassword:     get("NATS_PASSWORD"),
-		NATSCredsFile:    str("NATS_CREDS_FILE", ""),
-		Tenant:           str("XACT_TENANT", "default"),
-		Scope:            str("XACT_SCOPE", "default"),
-		Zone:             str("XACT_ZONE", ""),
-		XACTAPIURL:       strings.TrimRight(str("XACT_API_URL", "http://127.0.0.1:8080/xact"), "/"),
-		ListenAddr:       str("TRAFFIC_LISTEN_ADDR", "127.0.0.1:8093"),
-		DatabaseURL:      str("TRAFFIC_DATABASE_URL", "sqlite:./data/traffic.db"),
-		DataDir:          str("TRAFFIC_DATA_DIR", "./data"),
-		MaxSessions:      integer("TRAFFIC_MAX_SESSIONS", 2, 1, 64),
-		BatchWorkers:     integer("TRAFFIC_BATCH_WORKERS", workers, 1, 256),
-		MaxImportKM2:     float("TRAFFIC_MAX_IMPORT_KM2", 25, 0.01, 10000),
-		MaxUploadBytes:   int64(integer("TRAFFIC_MAX_UPLOAD_MB", 200, 1, 10240)) << 20,
-		RunRetentionDays: integer("TRAFFIC_RUN_RETENTION_DAYS", 90, 1, 36500),
-		TenantQuotaBytes: int64(integer("TRAFFIC_TENANT_QUOTA_GB", 50, 1, 1<<20)) << 30,
-		TomTomAPIKey:     get("TRAFFIC_TOMTOM_API_KEY"),
-		PublicWSURL:      str("TRAFFIC_PUBLIC_WS_URL", ""),
-		StreamHz:         integer("TRAFFIC_STREAM_HZ", 4, 1, 10),
-		IdlePause:        duration("TRAFFIC_IDLE_PAUSE", 10*time.Minute),
-		IdleStop:         duration("TRAFFIC_IDLE_STOP", 2*time.Hour),
-		LogFormat:        strings.ToLower(str("TRAFFIC_LOG_FORMAT", "text")),
-		LogLevel:         strings.ToLower(str("TRAFFIC_LOG_LEVEL", "info")),
-		DevLeafletDir:    str("TRAFFIC_DEV_LEAFLET_DIR", ""),
+		Environment:         strings.ToLower(str("TRAFFIC_ENVIRONMENT", "production")),
+		NATSURL:             str("NATS_URL", "nats://127.0.0.1:4222"),
+		NATSUser:            str("NATS_USER", "app:traffic"),
+		NATSPassword:        get("NATS_PASSWORD"),
+		NATSCredsFile:       str("NATS_CREDS_FILE", ""),
+		Tenant:              str("XACT_TENANT", "default"),
+		Scope:               str("XACT_SCOPE", "default"),
+		Zone:                str("XACT_ZONE", ""),
+		XACTAPIURL:          strings.TrimRight(str("XACT_API_URL", "http://127.0.0.1:8080/xact"), "/"),
+		ListenAddr:          str("TRAFFIC_LISTEN_ADDR", "127.0.0.1:8093"),
+		DatabaseURL:         str("TRAFFIC_DATABASE_URL", "sqlite:./data/traffic.db"),
+		DataDir:             str("TRAFFIC_DATA_DIR", "./data"),
+		MaxSessions:         integer("TRAFFIC_MAX_SESSIONS", 2, 1, 64),
+		BatchWorkers:        integer("TRAFFIC_BATCH_WORKERS", workers, 1, 256),
+		MaxImportKM2:        float("TRAFFIC_MAX_IMPORT_KM2", 25, 0.01, 10000),
+		MaxUploadBytes:      int64(integer("TRAFFIC_MAX_UPLOAD_MB", 200, 1, 10240)) << 20,
+		RunRetentionDays:    integer("TRAFFIC_RUN_RETENTION_DAYS", 90, 1, 36500),
+		TenantQuotaBytes:    int64(integer("TRAFFIC_TENANT_QUOTA_GB", 50, 1, 1<<20)) << 30,
+		TomTomAPIKey:        get("TRAFFIC_TOMTOM_API_KEY"),
+		EventNotificationID: integer("TRAFFIC_EVENT_NOTIFICATION_ID", 0, 0, 1<<30),
+		PublicWSURL:         str("TRAFFIC_PUBLIC_WS_URL", ""),
+		StreamHz:            integer("TRAFFIC_STREAM_HZ", 4, 1, 10),
+		IdlePause:           duration("TRAFFIC_IDLE_PAUSE", 10*time.Minute),
+		IdleStop:            duration("TRAFFIC_IDLE_STOP", 2*time.Hour),
+		LogFormat:           strings.ToLower(str("TRAFFIC_LOG_FORMAT", "text")),
+		LogLevel:            strings.ToLower(str("TRAFFIC_LOG_LEVEL", "info")),
+		DevLeafletDir:       str("TRAFFIC_DEV_LEAFLET_DIR", ""),
 	}
 	for _, u := range strings.Split(str("TRAFFIC_OVERPASS_URL", "https://overpass-api.de/api/interpreter,https://overpass.kumi.systems/api/interpreter"), ",") {
 		if u = strings.TrimSpace(u); u != "" {
@@ -172,6 +175,17 @@ func load(get func(string) string) (Config, error) {
 	if len(c.AllowedOrigins) == 0 {
 		if u, err := url.Parse(c.XACTAPIURL); err == nil && u.Scheme != "" && u.Host != "" {
 			c.AllowedOrigins = append(c.AllowedOrigins, u.Scheme+"://"+u.Host)
+			// A local XACT is opened as localhost or 127.0.0.1; accept both.
+			port := ""
+			if u.Port() != "" {
+				port = ":" + u.Port()
+			}
+			switch u.Hostname() {
+			case "127.0.0.1":
+				c.AllowedOrigins = append(c.AllowedOrigins, u.Scheme+"://localhost"+port)
+			case "localhost":
+				c.AllowedOrigins = append(c.AllowedOrigins, u.Scheme+"://127.0.0.1"+port)
+			}
 		}
 	}
 

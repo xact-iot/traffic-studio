@@ -14,9 +14,12 @@ import (
 	"sync"
 	"time"
 
+	"traffic-studio/internal/control"
+	"traffic-studio/internal/field"
 	"traffic-studio/internal/files"
 	"traffic-studio/internal/live"
 	"traffic-studio/internal/model"
+	"traffic-studio/internal/scenario"
 	"traffic-studio/internal/store"
 	"traffic-studio/internal/stream"
 	"traffic-studio/internal/sumotools"
@@ -26,6 +29,11 @@ import (
 // session holding a network's live binding publishes.
 type Publisher interface {
 	PublishDevice(ctx context.Context, deviceType, name string, groups map[string]map[string]any) error
+}
+
+// EventPublisher raises XACT events (XI-10).
+type EventPublisher interface {
+	PublishEvent(severity, device, message string, params map[string]any) error
 }
 
 // Errors returned to API callers.
@@ -43,11 +51,15 @@ type Manager struct {
 	Publisher Publisher // may be nil
 	Log       *slog.Logger
 	Version   string // service version, recorded in manifests
+	// Control receives external adapters; nil allows built-in strategies only.
+	Adapters *control.Registry
 
 	MaxSessions int
 	StreamHz    int
 	IdlePause   time.Duration
 	IdleStop    time.Duration
+
+	batches *batchRunner
 
 	mu       sync.Mutex
 	sessions map[string]*Session
@@ -102,6 +114,15 @@ func (m *Manager) RecoverOrphans(ctx context.Context) error {
 // StartOptions are chosen by the user when starting a session.
 type StartOptions struct {
 	Speed float64 // 0 = as fast as possible
+	// Batch runs are headless: no live view, RTDB binding or idle stop,
+	// and they use the batch worker pool instead of interactive slots.
+	Headless bool
+	BatchID  string
+	Variant  string                 // variant name, recorded on the run
+	Control  *model.ControlSettings // overrides the scenario's control
+	Seed     *int64                 // overrides the scenario's seed
+	// Revision runs an exact past scenario revision (re-run); 0 = current.
+	Revision int64
 }
 
 // Start launches an interactive session for a scenario (SIM-01).
@@ -111,12 +132,18 @@ func (m *Manager) Start(ctx context.Context, tenant, scope, scenarioID, actor st
 		m.mu.Unlock()
 		return nil, errors.New("the service is shutting down")
 	}
-	if len(m.sessions) >= m.MaxSessions {
+	interactive := 0
+	for _, x := range m.sessions {
+		if !x.headless {
+			interactive++
+		}
+	}
+	if !opt.Headless && interactive >= m.MaxSessions {
 		m.mu.Unlock()
 		return nil, ErrTooMany
 	}
 	// Reserve the slot while starting.
-	placeholder := &Session{}
+	placeholder := &Session{headless: opt.Headless}
 	key := "starting-" + scenarioID + "-" + time.Now().String()
 	m.sessions[key] = placeholder
 	m.mu.Unlock()
@@ -126,10 +153,27 @@ func (m *Manager) Start(ctx context.Context, tenant, scope, scenarioID, actor st
 		m.mu.Unlock()
 	}
 
-	sc, err := m.Store.GetScenario(ctx, tenant, scope, scenarioID)
+	var sc *model.Scenario
+	var err error
+	if opt.Revision > 0 {
+		sc, err = m.Store.GetScenarioRevision(ctx, tenant, scope, scenarioID, opt.Revision)
+	} else {
+		sc, err = m.Store.GetScenario(ctx, tenant, scope, scenarioID)
+	}
 	if err != nil {
 		release()
 		return nil, err
+	}
+	sc, lineage, err := scenario.Resolve(ctx, m.Store, sc)
+	if err != nil {
+		release()
+		return nil, err
+	}
+	if opt.Control != nil {
+		sc.Control = *opt.Control
+	}
+	if opt.Seed != nil {
+		sc.Sim.Seed = *opt.Seed
 	}
 	n, err := m.Store.GetNetwork(ctx, tenant, scope, sc.NetworkID)
 	if err != nil {
@@ -147,12 +191,17 @@ func (m *Manager) Start(ctx context.Context, tenant, scope, scenarioID, actor st
 	run := &model.Run{
 		Tenant: tenant, Scope: scope, NetworkID: n.ID, ScenarioID: sc.ID, ScenarioName: sc.Name, ScenarioRevision: sc.Revision,
 		VersionNumber: sc.VersionNumber, Mode: "interactive", State: model.RunStarting, Seed: sc.Sim.Seed, CreatedBy: actor,
+		BatchID: opt.BatchID, Variant: opt.Variant,
+	}
+	if opt.Headless {
+		run.Mode = "batch"
 	}
 	if err := m.Store.SaveRun(ctx, run); err != nil {
 		release()
 		return nil, err
 	}
-	s := &Session{m: m, run: run, scenario: sc, network: n, actor: actor, cmds: make(chan command, 16), speed: opt.Speed, done: make(chan struct{})}
+	s := &Session{m: m, run: run, scenario: sc, lineage: lineage, network: n, actor: actor, cmds: make(chan command, 16), speed: opt.Speed,
+		done: make(chan struct{}), headless: opt.Headless}
 	if err := s.prepare(ctx); err != nil {
 		release()
 		now := time.Now().UTC()
@@ -164,7 +213,9 @@ func (m *Manager) Start(ctx context.Context, tenant, scope, scenarioID, actor st
 	m.mu.Lock()
 	delete(m.sessions, key)
 	m.sessions[run.ID] = s
-	m.bindings[n.ID] = run.ID
+	if !opt.Headless {
+		m.bindings[n.ID] = run.ID
+	}
 	m.mu.Unlock()
 	m.wg.Add(1)
 	go func() {
@@ -204,7 +255,15 @@ func (m *Manager) Control(ctx context.Context, tenant, scope, runID, action stri
 		return live.Status{}, err
 	}
 	switch action {
-	case "pause", "resume", "step", "stop":
+	case "pause", "resume", "stop":
+	case "step":
+		if value < 0 || value > 3600 {
+			return live.Status{}, errors.New("step must be between 0 and 3600 seconds")
+		}
+	case "jump":
+		if value <= 0 || value > 48*3600 {
+			return live.Status{}, errors.New("jump needs a time of day in seconds")
+		}
 	case "speed":
 		if value < 0 || value > 100 {
 			return live.Status{}, errors.New("speed must be between 0 (as fast as possible) and 100")
@@ -227,6 +286,53 @@ func (m *Manager) Control(ctx context.Context, tenant, scope, runID, action stri
 		return live.Status{}, ctx.Err()
 	case <-s.done:
 		return s.status(), nil
+	}
+}
+
+// Signal applies a stage-level command to one intersection of a running
+// session (CTL-08, CTL-09). Manual commands come from a user; others from a
+// control strategy named by source.
+func (m *Manager) Signal(ctx context.Context, tenant, scope, runID, source string, manual bool, cmd field.Command) (field.Result, error) {
+	s, err := m.get(tenant, scope, runID)
+	if err != nil {
+		return field.Result{}, err
+	}
+	reply := make(chan field.Result, 1)
+	select {
+	case s.cmds <- command{action: "signal", actor: source, sig: cmd, manual: manual, sigReply: reply}:
+	case <-ctx.Done():
+		return field.Result{}, ctx.Err()
+	case <-s.done:
+		return field.Result{}, ErrNotActive
+	}
+	select {
+	case r := <-reply:
+		return r, nil
+	case <-ctx.Done():
+		return field.Result{}, ctx.Err()
+	}
+}
+
+// Incident adds ("add"), clears or extends an incident in a running session
+// (INC-01, INC-04).
+func (m *Manager) Incident(ctx context.Context, tenant, scope, runID, action, actor string, inc model.Incident) (model.Incident, error) {
+	s, err := m.get(tenant, scope, runID)
+	if err != nil {
+		return inc, err
+	}
+	reply := make(chan incidentReply, 1)
+	select {
+	case s.cmds <- command{action: "incident", actor: actor, incAction: action, incident: inc, incReply: reply}:
+	case <-ctx.Done():
+		return inc, ctx.Err()
+	case <-s.done:
+		return inc, ErrNotActive
+	}
+	select {
+	case r := <-reply:
+		return r.inc, r.err
+	case <-ctx.Done():
+		return inc, ctx.Err()
 	}
 }
 
@@ -310,6 +416,9 @@ type Manifest struct {
 	SUMOVersion      string            `json:"sumo_version"`
 	ServiceVersion   string            `json:"service_version"`
 	Control          map[string]string `json:"control"` // tl -> controller description
+	Lineage          []scenario.Ref    `json:"scenario_lineage,omitempty"`
+	BatchID          string            `json:"batch_id,omitempty"`
+	Variant          string            `json:"variant,omitempty"`
 	StartedAt        time.Time         `json:"started_at"`
 	EndedAt          *time.Time        `json:"ended_at,omitempty"`
 	CreatedBy        string            `json:"created_by"`

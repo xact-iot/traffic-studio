@@ -66,6 +66,15 @@ func TestWebSocketStream(t *testing.T) {
 		t.Fatalf("bad ticket must be refused: %v", err)
 	}
 
+	// Through the XACT proxy: the origin matches the forwarded host and the
+	// connection comes from loopback, so it reaches the ticket check (401).
+	if _, resp, err := websocket.Dial(ctx, url+"?ticket=nope", &websocket.DialOptions{HTTPHeader: http.Header{"Origin": {"http://xact.local:8080"}, "X-Forwarded-Host": {"xact.local:8080"}}}); err == nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("proxied same-host origin should pass the origin check: %v", err)
+	}
+	if _, resp, err := websocket.Dial(ctx, url+"?ticket=nope", &websocket.DialOptions{HTTPHeader: http.Header{"Origin": {"http://evil.example"}, "X-Forwarded-Host": {"xact.local:8080"}}}); err == nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("origin not matching the forwarded host must be refused: %v", err)
+	}
+
 	hub.Publish("run1", frame(1, []live.Vehicle{
 		{Key: 0, Lon: 18.470, Lat: -33.960, Heading: 90, Speed: 10, Edge: 3},
 		{Key: 1, Lon: 18.900, Lat: -33.960, Heading: 0, Speed: 5, Edge: 4}, // outside the viewport

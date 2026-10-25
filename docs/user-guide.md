@@ -11,6 +11,8 @@ Add the **Traffic Studio** widget (Custom category) to a dashboard and make it l
 - `engineer`: also import networks and edit scenario timing;
 - `admin`: also delete networks.
 
+The light in the menu bar shows whether the traffic service can be reached: green when it is connected, amber when it answers but is not ready (hover for the failing check), and red when it cannot be reached. The widget checks every 10 seconds and reloads its data when the service comes back.
+
 ## Import a network
 
 1. Choose **File → New network from map**, or the ＋ next to *Networks*.

@@ -173,27 +173,80 @@
       this.geometry = null; this.intersections = []; this.selected = null; this.live = null; this.runStatus = null;
       this.events = []; this.layers = { vehicles: true, signals: true, congestion: true, detectors: true, intersections: true };
       this.tool = null; this.drawn = null; this.importDraft = null; this.followKey = null; this.bottomTab = 'events';
-      this.timers = []; this.raf = 0; this.conn = { state: 'idle', msg: '' }; this.message = ''; this.error = false;
+      this.timers = []; this.raf = 0; this.conn = { state: 'idle', msg: '' }; this.service = { state: 'unknown', msg: 'Checking the traffic service…' }; this.message = ''; this.error = false;
     }
     static getPropertySchema() { return [{ name: 'scope', type: 'string', label: 'Application scope', default: 'default' }]; }
     setConfig(c) { this.config = { scope: 'default', ...c }; }
     getConfig() { return { ...this.config }; }
 
     connectedCallback() {
+      if (this.started) { this.resume(); return; }
+      this.started = true;
       this.renderShell();
       this.init();
       this.keyHandler = e => this.onKey(e);
       this.addEventListener('keydown', this.keyHandler);
       this.tabIndex = 0;
     }
+    // Switching dashboard tabs detaches the widget. Keep the map and state,
+    // pause timers, drawing and the live stream, and pick up again on return.
     disconnectedCallback() {
+      this.saveView();
       this.timers.forEach(clearInterval); this.timers = [];
-      cancelAnimationFrame(this.raf);
-      if (this.live) { this.live.close(); this.live = null; }
+      cancelAnimationFrame(this.raf); this.raf = 0;
       clearTimeout(this.jobTimer);
-      if (this.map) { this.map.remove(); this.map = null; }
-      this.removeEventListener('keydown', this.keyHandler);
-      this.resizeObs?.disconnect();
+      this.resumeRunId = this.live ? this.runId : null;
+      if (this.live) { this.live.close(); this.live = null; }
+    }
+    resume() {
+      if (!this.map) return;
+      this.startTimers();
+      this.startLoop();
+      if (this.resumeRunId) { this.watchRun(this.resumeRunId); this.resumeRunId = null; }
+      if (this.detail?.job && ['queued', 'running'].includes(this.detail.job.state)) this.watchJob(this.detail.job.id);
+      this.fitPending = true;
+      requestAnimationFrame(() => this.refit());
+    }
+    startTimers() {
+      this.timers.forEach(clearInterval);
+      this.timers = [
+        setInterval(() => this.pollService(), 10000),
+        setInterval(() => { if (this.service.state !== 'down') this.refreshNetworks(true); }, 15000),
+      ];
+    }
+    startLoop() {
+      cancelAnimationFrame(this.raf);
+      const loop = () => { this.raf = requestAnimationFrame(loop); this.drawLive(); };
+      loop();
+    }
+    get storageKey() { return 'traffic-studio:' + (this.config.scope || 'default'); }
+    // Remember the open network and view for this browser tab, in case XACT
+    // rebuilds the widget instead of re-attaching it.
+    saveView() {
+      if (!this.map) return;
+      const size = this.map.getSize();
+      if (size.x >= 50 && size.y >= 50) {
+        const c = this.map.getCenter();
+        this.savedView = { lat: c.lat, lng: c.lng, zoom: this.map.getZoom() };
+      }
+      try { sessionStorage.setItem(this.storageKey, JSON.stringify({ network: this.network?.id || null, view: this.savedView || null })); } catch { /* storage unavailable */ }
+    }
+    // Fit the map to what the user is working on: the drawn area, else the
+    // open network, else the last view. A hidden map has no size, and fitting
+    // it then shows the whole world, so wait until it is visible.
+    refit() {
+      if (!this.map) return;
+      this.map.invalidateSize();
+      const size = this.map.getSize();
+      if (size.x < 50 || size.y < 50) { this.fitPending = true; return; }
+      this.fitPending = false;
+      this.sizeCanvas();
+      const L = window.L;
+      if (this.drawn?.ring) this.map.fitBounds(L.latLngBounds(this.drawn.ring.map(p => [p[1], p[0]])), { padding: [30, 30] });
+      else if (this.geometry) { const b = this.geometry.bbox; this.map.fitBounds([[b[1], b[0]], [b[3], b[2]]], { padding: [20, 20] }); }
+      else if (this.savedView) this.map.setView([this.savedView.lat, this.savedView.lng], this.savedView.zoom);
+      else if (this.initialBounds) this.map.fitBounds(this.initialBounds);
+      else this.map.setView([-33.93, 18.45], 12);
     }
 
     $(sel) { return this.shadowRoot.querySelector(sel); }
@@ -211,18 +264,56 @@
         const sess = await this.api.session();
         this.permissions = sess.permissions || {};
         if (!this.can('view')) throw new Error('You need the view permission for Traffic Studio.');
-        this.status = await this.api.call('get_status');
-        this.streamHz = this.status.stream_hz || 4;
-        this.permissions = this.status.permissions || this.permissions;
         await this.initMap();
-        await this.refreshNetworks();
-        if (this.status.sessions?.length) this.flash(`${this.status.sessions.length} simulation(s) running. Open a network to watch.`);
-        if (!this.status.ready) this.flash('The traffic service is not fully ready: ' + Object.entries(this.status.checks || {}).filter(([, v]) => !String(v).startsWith('ok')).map(([k, v]) => `${k}: ${v}`).join('; '), true);
-        this.timers.push(setInterval(() => this.refreshNetworks(true), 15000));
       } catch (e) {
         this.flash(e.message || String(e), true);
+        this.renderAll();
+        return;
       }
+      // The service check runs now and every 10 s; the widget loads its data
+      // once the service answers, and recovers on its own after an outage.
+      await this.pollService();
+      this.startTimers();
+      // Reopen the network that was open before the widget was rebuilt.
+      if (!this.network && this.restore?.network && this.networks.some(n => n.id === this.restore.network)) await this.openNetwork(this.restore.network);
       this.renderAll();
+    }
+
+    // Service availability indicator (shown in the menu bar).
+    async pollService() {
+      const before = this.service?.state;
+      try {
+        const st = await Promise.race([
+          this.api.call('get_status'),
+          new Promise((_, fail) => setTimeout(() => fail(new Error('no answer within 8 s')), 8000)),
+        ]);
+        this.status = st;
+        this.streamHz = st.stream_hz || 4;
+        this.permissions = st.permissions || this.permissions;
+        const bad = Object.entries(st.checks || {}).filter(([, v]) => !String(v).startsWith('ok'));
+        this.service = st.ready
+          ? { state: 'ok', msg: `Traffic service ${st.service_version} connected · SUMO ${st.sumo_version}` }
+          : { state: 'degraded', msg: 'Traffic service not ready: ' + bad.map(([k, v]) => `${k}: ${v}`).join('; ') };
+      } catch (e) {
+        this.service = { state: 'down', msg: 'Traffic service unreachable: ' + (e.message || e) };
+      }
+      this.service.checked = new Date();
+      this.renderService();
+      if (this.service.state !== 'down' && before !== 'ok' && before !== 'degraded') {
+        // First contact, or back after an outage: (re)load everything.
+        await this.refreshNetworks();
+        if (this.status?.sessions?.length && !this.network) this.flash(`${this.status.sessions.length} simulation(s) running. Open a network to watch.`);
+        this.renderAll();
+      }
+    }
+    renderService() {
+      const el = this.$('.ts-svc');
+      if (!el) return;
+      const s = this.service || { state: 'unknown', msg: 'Checking the traffic service…' };
+      const label = { ok: 'Service connected', degraded: 'Service not ready', down: 'Service unreachable', unknown: 'Checking service…' }[s.state];
+      el.className = 'ts-svc ' + s.state;
+      el.title = s.msg + (s.checked ? ` (checked ${s.checked.toLocaleTimeString()})` : '');
+      el.innerHTML = `<span class="ts-svc-dot"></span>${label}`;
     }
 
     // ---------- Map ----------
@@ -244,10 +335,17 @@
       const L = window.L;
       const el = this.$('.ts-map');
       for (const ev of ['mousedown', 'pointerdown', 'touchstart', 'wheel']) el.addEventListener(ev, e => e.stopPropagation(), { passive: ev !== 'wheel' });
-      const map = L.map(el, { zoomControl: true, preferCanvas: true, worldCopyJump: true });
-      map.attributionControl.setPrefix(false);
+      // As in XACT's Area Map: no attribution control, a zoom level pill instead.
+      const map = L.map(el, { zoomControl: true, preferCanvas: true, worldCopyJump: true, attributionControl: false });
       this.map = map;
-      this.tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: 'Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>', maxZoom: 20, maxNativeZoom: 19 }).addTo(map);
+      this.tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 20, maxNativeZoom: 19 }).addTo(map);
+      const zoomPill = document.createElement('div');
+      zoomPill.className = 'ts-zoom';
+      el.appendChild(zoomPill);
+      const showZoom = () => { zoomPill.textContent = `Z ${map.getZoom()}`; };
+      map.on('zoomend', showZoom);
+      try { this.restore = JSON.parse(sessionStorage.getItem(this.storageKey) || 'null'); } catch { this.restore = null; }
+      this.savedView = this.restore?.view || null;
       this.baseRenderer = L.canvas({ padding: 0.3 });
       this.networkLayer = L.layerGroup().addTo(map);
       this.junctionLayer = L.layerGroup().addTo(map);
@@ -260,7 +358,7 @@
       this.canvas = canvas;
       map.on('zoomstart', () => { canvas.style.opacity = '0'; });
       map.on('zoomend', () => { canvas.style.opacity = '1'; this.styleNetwork(); });
-      map.on('moveend', () => { this.live?.sendViewport(false); this.updateZoomLayers(); });
+      map.on('moveend', () => { this.live?.sendViewport(false); this.updateZoomLayers(); this.saveView(); });
       map.on('click', e => this.onMapClick(e));
       map.on('mousemove', e => this.onMapMove(e));
       map.on('mousedown', e => this.onMapDown(e));
@@ -269,16 +367,16 @@
       let area = null;
       try { area = typeof window.XACT.getOrganisationArea === 'function' ? await window.XACT.getOrganisationArea() : null; } catch { area = null; }
       const ok = a => a && [a.north, a.south, a.east, a.west].every(Number.isFinite) && a.north > a.south && a.east > a.west;
-      requestAnimationFrame(() => {
-        map.invalidateSize();
-        if (ok(area)) map.fitBounds([[area.south, area.west], [area.north, area.east]]);
-        else map.setView([-33.93, 18.45], 12);
+      if (ok(area)) this.initialBounds = [[area.south, area.west], [area.north, area.east]];
+      this.fitPending = true;
+      requestAnimationFrame(() => { this.refit(); showZoom(); });
+      this.resizeObs = new ResizeObserver(() => {
+        map.invalidateSize(); this.sizeCanvas();
+        if (this.fitPending) this.refit();
       });
-      this.resizeObs = new ResizeObserver(() => { map.invalidateSize(); this.sizeCanvas(); });
       this.resizeObs.observe(el);
       this.sizeCanvas();
-      const loop = () => { this.raf = requestAnimationFrame(loop); this.drawLive(); };
-      loop();
+      this.startLoop();
     }
     sizeCanvas() {
       if (!this.canvas || !this.map) return;
@@ -323,7 +421,7 @@
     closeNetwork() {
       this.closeLive(); this.network = null; this.detail = null; this.geometry = null; this.intersections = [];
       this.networkLayer?.clearLayers(); this.junctionLayer?.clearLayers(); this.detectorLayer?.clearLayers();
-      this.selected = null; this.renderAll();
+      this.selected = null; this.renderAll(); this.saveView();
     }
     async loadGeometry(fit) {
       try {
@@ -332,7 +430,8 @@
         const ints = await this.api.call('list_intersections', { network_id: this.network.id });
         this.intersections = ints.intersections || [];
         this.drawNetwork();
-        if (fit) { const b = this.geometry.bbox; this.map.fitBounds([[b[1], b[0]], [b[3], b[2]]], { padding: [20, 20] }); }
+        if (fit) this.refit();
+        this.saveView();
       } catch (e) { this.flash('Could not load the network geometry: ' + e.message, true); }
     }
     drawNetwork() {
@@ -547,11 +646,54 @@
       this.setDrawn({ type: 'polygon', coordinates: ring }, ring);
     }
     setDrawn(area, ring) {
+      const L = window.L;
       this.drawLayer.clearLayers();
-      window.L.polygon(ring.map(p => [p[1], p[0]]), { color: '#2563eb', weight: 2, fillOpacity: 0.12 }).addTo(this.drawLayer);
-      this.drawn = { area, km2: areaKm2(ring) };
+      const closed = ring.length > 1 && ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1];
+      const pts = (closed ? ring.slice(0, -1) : ring).map(p => L.latLng(p[1], p[0]));
+      const shape = L.polygon(pts, { color: '#2563eb', weight: 2, fillOpacity: 0.12 }).addTo(this.drawLayer);
+      this.drawn = { area, km2: areaKm2(ring), ring: pts.map(p => [p.lng, p.lat]).concat([[pts[0].lng, pts[0].lat]]) };
+      this.addHandles(area.type, pts, shape);
       this.setTool(null);
       this.renderImportPanel();
+    }
+    // Drag handles adjust the area after drawing: rectangle corners keep the
+    // opposite corner fixed; polygon handles move one vertex.
+    addHandles(type, pts, shape) {
+      const L = window.L;
+      const icon = L.divIcon({ className: 'ts-handle', iconSize: [12, 12] });
+      const markers = pts.map(p => L.marker(p, { icon, draggable: true, keyboard: false, bubblingMouseEvents: false }).addTo(this.drawLayer));
+      const update = final => {
+        const ring = pts.map(p => [p.lng, p.lat]);
+        ring.push(ring[0]);
+        shape.setLatLngs(pts);
+        this.drawn.ring = ring;
+        this.drawn.km2 = areaKm2(ring);
+        if (type === 'bbox') {
+          const b = L.latLngBounds(pts);
+          this.drawn.area = { type: 'bbox', coordinates: [[b.getWest(), b.getSouth()], [b.getEast(), b.getNorth()]] };
+        } else this.drawn.area = { type: 'polygon', coordinates: ring.slice(0, -1) };
+        const el = this.$('.ts-area-readout');
+        if (el) el.textContent = `${fmt(this.drawn.km2, 2)} km²`;
+        if (final) this.renderImportPanel();
+      };
+      markers.forEach((m, i) => {
+        m.on('drag', () => {
+          const p = m.getLatLng();
+          if (type === 'bbox') {
+            // Corners are SW, SE, NE, NW; the opposite corner stays put.
+            const o = pts[(i + 2) % 4];
+            const w = Math.min(p.lng, o.lng), e = Math.max(p.lng, o.lng), sLat = Math.min(p.lat, o.lat), n = Math.max(p.lat, o.lat);
+            const corners = [[sLat, w], [sLat, e], [n, e], [n, w]];
+            corners.forEach((c, j) => { pts[j] = L.latLng(c[0], c[1]); if (j !== i) markers[j].setLatLng(pts[j]); });
+            pts[i] = p;
+          } else pts[i] = p;
+          update(false);
+        });
+        m.on('dragend', () => {
+          if (type === 'bbox') { const b = L.latLngBounds(pts); [b.getSouthWest(), b.getSouthEast(), b.getNorthEast(), b.getNorthWest()].forEach((c, j) => { pts[j] = c; markers[j].setLatLng(c); }); }
+          update(true);
+        });
+      });
     }
     showArea(bounds, pts) {
       const ring = pts ? pts.map(p => [p.lng, p.lat]) : ringOfBounds(bounds);
@@ -715,7 +857,16 @@
           <div class="ts-msg" role="status" aria-live="polite"></div>
         </div>`;
       this.shadowRoot.addEventListener('click', e => this.onClick(e));
+      // XACT's dashboard grid (GridStack) cancels mousedown inside widgets
+      // unless the target is a form control, but from inside a shadow root it
+      // only sees the host element, so inputs could not take focus and
+      // dropdowns would not open. Keep pointer-down events inside the widget.
+      const root = this.$('.ts-root');
+      for (const ev of ['mousedown', 'pointerdown', 'touchstart']) root.addEventListener(ev, e => e.stopPropagation(), { passive: true });
+      // Typing in fields must not reach dashboard or widget shortcuts.
+      root.addEventListener('keydown', e => { if (e.composedPath()[0]?.matches?.('input,select,textarea')) e.stopPropagation(); });
       this.shadowRoot.addEventListener('change', e => this.onChange(e));
+      this.shadowRoot.addEventListener('input', e => { if (e.target.name === 'ts-net-name' && this.importDraft) this.importDraft.name = e.target.value; });
     }
     renderAll() { this.renderMenu(); this.renderTree(); this.renderLayers(); this.renderToolbar(); this.renderInspector(); this.renderBottom(); this.renderStatusBar(); this.updateZoomLayers(); }
 
@@ -738,7 +889,8 @@
         ['Help', [item('shortcuts', 'Keyboard shortcuts'), item('about', 'About')]],
       ];
       this.$('.ts-menubar').innerHTML = menus.map(([name, items]) => `<div class="ts-menu"><button class="ts-mtitle" aria-haspopup="true">${name}</button><div class="ts-mdrop" role="menu">${items.filter(Boolean).join('') || '<span class="ts-mempty">Nothing available</span>'}</div></div>`).join('')
-        + `<div class="ts-mspacer"></div><span class="ts-brand">Traffic Studio</span>`;
+        + `<div class="ts-mspacer"></div><span class="ts-svc" role="status"></span><span class="ts-brand">Traffic Studio</span>`;
+      this.renderService();
     }
 
     renderTree() {
@@ -1059,22 +1211,28 @@
   const LEAFLET_FALLBACK_CSS = `.leaflet-pane,.leaflet-tile,.leaflet-marker-icon,.leaflet-marker-shadow,.leaflet-tile-container,.leaflet-pane>svg,.leaflet-pane>canvas,.leaflet-zoom-box,.leaflet-image-layer,.leaflet-layer{position:absolute;left:0;top:0}.leaflet-container{overflow:hidden}.leaflet-tile{user-select:none;visibility:hidden}.leaflet-tile-loaded{visibility:inherit}.leaflet-container img.leaflet-tile{max-width:none!important}.leaflet-pane{z-index:400}.leaflet-tile-pane{z-index:200}.leaflet-overlay-pane{z-index:400}.leaflet-marker-pane{z-index:600}.leaflet-tooltip-pane{z-index:650}.leaflet-popup-pane{z-index:700}.leaflet-control{position:relative;z-index:800;pointer-events:auto}.leaflet-top,.leaflet-bottom{position:absolute;z-index:1000;pointer-events:none}.leaflet-top{top:0}.leaflet-right{right:0}.leaflet-bottom{bottom:0}.leaflet-left{left:0}.leaflet-control-zoom a{display:block;width:30px;height:30px;line-height:30px;text-align:center;background:#fff;color:#000;text-decoration:none;font:bold 18px monospace}.leaflet-left .leaflet-control{margin-left:10px}.leaflet-top .leaflet-control{margin-top:10px}.leaflet-control-attribution{background:rgba(255,255,255,.8);padding:0 5px;font-size:11px}.leaflet-tooltip{position:absolute;padding:4px 6px;background:#fff;border:1px solid #ccc;border-radius:3px;white-space:nowrap;pointer-events:none}`;
 
   const STYLE = `
-  :host{display:block;height:100%;min-height:480px;color:var(--content-text,#0f172a);font-family:var(--widget-font-family,system-ui,sans-serif);font-size:13px;outline:none}
+  :host{--ts-muted:color-mix(in srgb,var(--content-text,#0f172a) 78%,transparent);display:block;height:100%;min-height:480px;color:var(--content-text,#0f172a);font-family:var(--widget-font-family,system-ui,sans-serif);font-size:13px;outline:none}
   *{box-sizing:border-box}
   button{font:inherit;color:inherit;background:var(--input-bg,#fff);border:1px solid var(--border-color,#cbd5e1);border-radius:4px;padding:3px 9px;cursor:pointer}
   button:hover:not(:disabled){background:var(--sidebar-hover,#e2e8f0)} button:disabled{opacity:.45;cursor:default}
   button.primary{background:var(--accent-color,#2563eb);color:var(--accent-text,#fff);border-color:transparent}
   button.on{outline:2px solid var(--accent-color,#2563eb)}
   input,select{font:inherit;color:inherit;background:var(--input-bg,#fff);border:1px solid var(--border-color,#cbd5e1);border-radius:4px;padding:3px 6px}
-  code{font-size:12px} .muted{color:var(--footer-text,#64748b)} .warn{color:var(--error-color,#b91c1c)}
+  option{background:var(--input-bg,#fff);color:var(--content-text,#0f172a)}
+  input::placeholder{color:var(--content-text,#0f172a);opacity:.5}
+  code{font-size:12px} .muted{color:var(--ts-muted)} .warn{color:var(--error-color,#b91c1c)}
   .ts-root{display:grid;grid-template-rows:auto 1fr auto auto;height:100%;background:var(--widget-bg,#fff);position:relative}
   .ts-menubar{display:flex;align-items:center;gap:2px;padding:2px 6px;background:var(--widget-header-bg,#f1f5f9);color:var(--widget-header-text,inherit);border-bottom:1px solid var(--border-color,#cbd5e1)}
   .ts-menu{position:relative} .ts-mtitle{border:0;background:transparent;padding:4px 10px}
   .ts-mdrop{display:none;position:absolute;left:0;top:100%;z-index:2000;min-width:240px;background:var(--widget-bg,#fff);border:1px solid var(--border-color,#cbd5e1);border-radius:6px;box-shadow:0 8px 24px rgba(0,0,0,.18);padding:4px}
   .ts-menu:hover .ts-mdrop,.ts-menu:focus-within .ts-mdrop{display:block}
   .ts-mi{display:flex;justify-content:space-between;width:100%;border:0;background:transparent;text-align:left;padding:6px 10px}
-  .ts-mi kbd{font:11px monospace;color:var(--footer-text,#64748b)} .ts-mempty{display:block;padding:6px 10px;color:var(--footer-text,#64748b)}
+  .ts-mi kbd{font:11px monospace;color:var(--ts-muted)} .ts-mempty{display:block;padding:6px 10px;color:var(--ts-muted)}
   .ts-mspacer,.ts-spacer{flex:1} .ts-brand{font-weight:600;opacity:.7;padding-right:6px}
+  .ts-svc{display:inline-flex;align-items:center;gap:6px;font-size:12px;margin-right:12px;padding:2px 8px;border-radius:10px;border:1px solid var(--border-color,#cbd5e1);cursor:help}
+  .ts-svc-dot{width:9px;height:9px;border-radius:50%;background:#94a3b8}
+  .ts-svc.ok .ts-svc-dot{background:#22c55e} .ts-svc.degraded .ts-svc-dot{background:#f59e0b}
+  .ts-svc.down .ts-svc-dot{background:#dc2626;animation:pulse 1s infinite} .ts-svc.down{color:var(--error-color,#b91c1c)}
   .ts-main{display:grid;grid-template-columns:230px 1fr 300px;min-height:0}
   .ts-left,.ts-right{overflow:auto;border-right:1px solid var(--border-color,#cbd5e1);padding:8px}
   .ts-right{border-right:0;border-left:1px solid var(--border-color,#cbd5e1)}
@@ -1083,30 +1241,32 @@
   ul{list-style:none;margin:0;padding:0} .ts-nets>li{margin-bottom:4px}
   .ts-net{width:100%;text-align:left;border:0;background:transparent;padding:5px 6px;font-weight:500}
   .ts-nets>li.open>.ts-net{background:var(--sidebar-hover,#e2e8f0)}
-  .ts-sub{padding:2px 0 6px 10px} .ts-subh{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--footer-text,#64748b);margin:8px 0 3px}
+  .ts-sub{padding:2px 0 6px 10px} .ts-subh{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--ts-muted);margin:8px 0 3px}
   .ts-sub li.sel .ts-link{font-weight:600;text-decoration:underline}
   .ts-link{border:0;background:transparent;padding:2px 0;text-align:left;color:var(--accent-color,#2563eb)}
   .ts-badge{font-size:10px;border-radius:8px;padding:1px 6px;background:#fde68a;color:#78350f;margin-left:4px} .ts-badge.failed{background:#fecaca;color:#7f1d1d}
   .ts-empty{padding:6px}
   .ts-layers{margin-top:14px} .ts-layers label{display:block;padding:2px 0}
-  .ts-legend{margin-top:6px;font-size:11px;color:var(--footer-text,#64748b)} .ts-legend span{display:inline-block;width:14px;height:4px;background:var(--c);margin:0 3px 2px 6px;vertical-align:middle}
+  .ts-legend{margin-top:6px;font-size:11px;color:var(--ts-muted)} .ts-legend span{display:inline-block;width:14px;height:4px;background:var(--c);margin:0 3px 2px 6px;vertical-align:middle}
   .ts-center{display:grid;grid-template-rows:auto 1fr;min-height:0}
   .ts-toolbar{display:flex;align-items:center;gap:6px;padding:5px 8px;border-bottom:1px solid var(--border-color,#cbd5e1);flex-wrap:wrap;min-height:38px}
   .ts-toolbar select[name=ts-scenario]{max-width:260px} .ts-speed{display:flex;gap:4px;align-items:center}
   .ts-area-readout{font-weight:600;margin-left:auto}
   .ts-map{position:relative;min-height:0;background:#dfe7ef} .ts-map.drawing{cursor:crosshair}
+  .ts-zoom{position:absolute;bottom:8px;right:8px;z-index:1000;padding:2px 7px;border-radius:10px;background:rgba(20,20,20,.75);border:1px solid var(--border-color,#cbd5e1);color:#e0e0e0;font-size:11px;font-variant-numeric:tabular-nums;pointer-events:none}
+  .ts-handle{background:#fff;border:2px solid #2563eb;border-radius:2px;cursor:move;box-shadow:0 1px 3px rgba(0,0,0,.4)}
   .ts-live{position:absolute;inset:0;pointer-events:none;z-index:450;transition:opacity .1s}
-  .ts-kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:3px 10px;margin:0 0 8px} .ts-kv dt{color:var(--footer-text,#64748b)} .ts-kv dd{margin:0;min-width:0;overflow-wrap:anywhere}
+  .ts-kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:3px 10px;margin:0 0 8px} .ts-kv dt{color:var(--content-text,#0f172a);font-weight:500;opacity:.85} .ts-kv dd{margin:0;min-width:0;overflow-wrap:anywhere}
   .ts-table{width:100%;border-collapse:collapse;font-size:12px} .ts-table th,.ts-table td{text-align:left;padding:2px 4px;border-bottom:1px solid var(--border-color,#e2e8f0)}
   .ts-list li{padding:1px 0;font-size:12px;word-break:break-all}
   .ts-aspects span{display:inline-block;width:9px;height:14px;margin-right:2px;border-radius:2px}
-  .ts-field{display:flex;align-items:center;gap:6px;margin:4px 0} .ts-field>span{min-width:150px;color:var(--footer-text,#64748b)} .ts-field input[type=number]{width:80px}
+  .ts-field{display:flex;align-items:center;gap:6px;margin:4px 0} .ts-field>span{min-width:150px;color:var(--content-text,#0f172a);font-weight:500} .ts-field input[type=number]{width:80px}
   .ts-import .ts-field input[name=ts-net-name]{width:320px}
   .ts-bottom{height:190px;border-top:1px solid var(--border-color,#cbd5e1);display:grid;grid-template-rows:auto 1fr;min-height:0}
   .ts-tabs{display:flex;gap:2px;padding:4px 6px 0;border-bottom:1px solid var(--border-color,#cbd5e1)} .ts-tabs button{border-bottom:0;border-radius:4px 4px 0 0}
   .ts-tabs button.on{outline:0;background:var(--widget-header-bg,#f1f5f9);font-weight:600}
   .ts-tabbody{overflow:auto;padding:6px 10px}
-  .ts-events li{padding:1px 0;font-size:12px} .ts-events .t{font-family:monospace;margin-right:8px;color:var(--footer-text,#64748b)}
+  .ts-events li{padding:1px 0;font-size:12px} .ts-events .t{font-family:monospace;margin-right:8px;color:var(--ts-muted)}
   .ts-events .k{display:inline-block;min-width:80px;font-weight:600} .ts-events .k.failed{color:var(--error-color,#b91c1c)}
   .ts-steps li{padding:2px 0;display:flex;gap:6px;align-items:center} .ts-step-i{width:10px;height:10px;border-radius:50%;background:#cbd5e1;flex:none}
   .ts-steps li.done .ts-step-i{background:#22c55e} .ts-steps li.running .ts-step-i{background:#3b82f6;animation:pulse 1s infinite} .ts-steps li.failed .ts-step-i{background:#dc2626}
@@ -1119,7 +1279,7 @@
   .ts-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px;background:#94a3b8} .ts-dot.running{background:#22c55e} .ts-dot.paused{background:#f59e0b} .ts-dot.failed,.ts-dot.interrupted{background:#dc2626} .ts-dot.completed{background:#3b82f6}
   .ts-msg{position:absolute;left:50%;transform:translateX(-50%);bottom:40px;z-index:3000;max-width:70%;padding:0;border-radius:6px;font-size:13px}
   .ts-msg:not(:empty){padding:8px 14px;background:#0f172a;color:#fff;box-shadow:0 6px 20px rgba(0,0,0,.25)} .ts-msg.err:not(:empty){background:var(--error-color,#b91c1c)}
-  .ts-attr{font-size:11px;color:var(--footer-text,#64748b)}
+  .ts-attr{font-size:11px;color:var(--ts-muted)}
   @media (max-width:1100px){.ts-main{grid-template-columns:190px 1fr 250px}}
   `;
 

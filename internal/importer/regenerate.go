@@ -10,6 +10,7 @@ import (
 
 	"traffic-studio/internal/demand"
 	"traffic-studio/internal/model"
+	"traffic-studio/internal/odm"
 	"traffic-studio/internal/osm"
 	"traffic-studio/internal/sumonet"
 )
@@ -48,11 +49,40 @@ func (im *Importer) RegenerateDemand(ctx context.Context, n *model.Network, sc *
 		return d, "", err
 	}
 	tripsPath := filepath.Join(demDir, "trips.xml")
-	gen, err := demand.Generate(net, landuse, attractors, opts, tripsPath)
-	if err != nil {
-		return d, "", err
+	var trips int
+	if d.Method == "od" {
+		// Gravity-model OD demand, or the user's edited matrix (DEM-03, 08).
+		var m *odm.Matrix
+		if d.ODFile != "" {
+			if abs, err := im.Layout.Resolve(n.Tenant, n.Scope, n.ID, d.ODFile); err == nil {
+				m, _ = odm.Load(abs)
+			}
+		}
+		if m == nil || m.BeginS != begin || len(m.Trips) != (opts.EndS-begin+899)/900 {
+			buildings, _ := osm.ReadBuildings(filepath.Join(im.Layout.Source(n.Tenant, n.Scope, n.ID), "source.osm.xml"))
+			m, err = odm.Build(net, landuse, attractors, buildings, odm.Options{BeginS: begin, EndS: opts.EndS, MeasureS: measure, ThroughFrac: d.ThroughFrac,
+				TargetVC: d.TargetVC, Profile: d.Profile, Scale: d.Scale, CellM: d.ODCellM, BetaPerMin: d.ODBeta})
+			if err != nil {
+				return d, "", err
+			}
+		}
+		odPath := filepath.Join(demDir, "od.json.gz")
+		if err := m.Save(odPath); err != nil {
+			return d, "", err
+		}
+		d.ODFile = im.Layout.Rel(n.Tenant, n.Scope, n.ID, odPath)
+		if trips, err = m.WriteTrips(tripsPath, d.Mix, d.Seed); err != nil {
+			return d, "", err
+		}
+		step("generate", "done", fmt.Sprintf("%d trips from an OD matrix of %d zones (%s)", trips, len(m.Zones), m.Note))
+	} else {
+		gen, err := demand.Generate(net, landuse, attractors, opts, tripsPath)
+		if err != nil {
+			return d, "", err
+		}
+		trips = gen.Trips
+		step("generate", "done", fmt.Sprintf("%d trips (%s peak)", gen.Trips, gen.Period))
 	}
-	step("generate", "done", fmt.Sprintf("%d trips (%s peak)", gen.Trips, gen.Period))
 	step("route", "running", "")
 	routesPath := filepath.Join(demDir, "routes.rou.xml")
 	routed, err := demand.Route(ctx, im.Tools, netPath, tripsPath, typesPath, routesPath, demDir, opts)
@@ -84,7 +114,8 @@ func (im *Importer) RegenerateDemand(ctx context.Context, n *model.Network, sc *
 	}
 	d.TripsFile = im.Layout.Rel(n.Tenant, n.Scope, n.ID, tripsPath)
 	d.RoutesFile = im.Layout.Rel(n.Tenant, n.Scope, n.ID, routesPath)
-	d.Trips, d.Vehicles = gen.Trips, kept
+	d.Trips, d.Vehicles = trips, kept
+	d.Calibrated, d.Calibration = false, nil
 	return d, "", nil
 }
 

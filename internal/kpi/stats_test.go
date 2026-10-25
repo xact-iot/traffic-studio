@@ -71,3 +71,30 @@ func TestCollector(t *testing.T) {
 		t.Fatalf("links %+v", r.Totals.Links)
 	}
 }
+
+// TestCoordination: arrivals spread evenly over a 60 s cycle with 30 s
+// green give 50% on green and a platoon ratio of 1.
+func TestCoordination(t *testing.T) {
+	c := NewCollector(CollectorConfig{IntervalS: 60, BeginS: 0, MeasureFromS: 0,
+		Edges:      []EdgeInfo{{ID: "in", LengthM: 10, VmaxMS: 10, Lanes: 1}, {ID: "up", LengthM: 10, VmaxMS: 10, Lanes: 1}},
+		Approaches: []ApproachInfo{{Edge: 0, Intersection: "X", TL: "tl", Links: []int{0}}}})
+	key := 0
+	for s := 1; s <= 600; s++ {
+		tm := float64(s)
+		state := "r"
+		if int(tm)%60 >= 30 {
+			state = "G"
+		}
+		var vs []live.Vehicle
+		if s%6 == 0 { // a vehicle enters every 6 s and arrives 1 s later
+			key++
+			vs = append(vs, live.Vehicle{Key: key, Edge: 0, Speed: 10})
+		}
+		c.Step(tm, 1, vs, map[string]string{"tl": state}, nil)
+	}
+	r := c.Finish(600)
+	a := r.Totals.Approaches[0]
+	if a.Arrivals < 80 || a.PercentOnGreen < 40 || a.PercentOnGreen > 60 || a.PlatoonRatio < 0.8 || a.PlatoonRatio > 1.2 || len(r.PCD[0]) < 8 {
+		t.Fatalf("coordination %+v, %d cycles", a, len(r.PCD[0]))
+	}
+}

@@ -89,3 +89,18 @@ python -m traffic_cap.example --replay cap-example.jsonl.gz
 ```
 
 Replay matches only while the adapter's commands stay the same. After the first difference, the recorded ticks no longer reflect your decisions, so use it as a regression test and for debugging, not for evaluation.
+
+## Scripting and Gymnasium (API-03, CTL-16)
+
+`traffic_studio.Studio` calls any service operation over REST at `POST {base}/api/v1/ops/{op}` with an XACT bearer token (`base` is the proxy URL, e.g. `https://xact.example.com/xact/traffic`). An `Idempotency-Key` header makes write retries safe. Helpers queue a comparison batch (`queue_comparison`), wait for it (`wait_batch`) and return results as pandas data frames (`comparison_frame`, `runs_frame`, `series_frame`, `export_frame`), or lists of dicts without pandas.
+
+`traffic_studio.gym.TrafficSignalEnv` is a CAP adapter driven by Gymnasium's `reset` and `step`. Register an adapter (and its NATS account) as for any adapter, then:
+
+```python
+from traffic_studio import Studio
+from traffic_studio.gym import TrafficSignalEnv
+env = TrafficSignalEnv(Studio(base, token), scenario_id, adapter_id="rl", adapter_key=key,
+                       nats_url=nats, nats_user="app:traffic_cap_rl", nats_password=pw, reward="queue")
+```
+
+`reset` starts a headless lockstep run of the scenario with the adapter controlling every intersection (or `intersections=[...]`), with a 60-second tick deadline so learning updates do not cause fallbacks. Observations are the stage, time in stage, transition flag and detector occupancy and counts; actions are stage indexes; rewards are minus the stopped vehicles (`queue`), minus waiting time (`waiting`) or throughput. The service enforces all safety rules, so any action is safe. Install `gymnasium` and `numpy` (`pip install ./sdk/python[gym]`) for standard spaces.

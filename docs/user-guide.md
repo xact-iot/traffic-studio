@@ -95,3 +95,55 @@ Edits go into a **draft** version; runs of scenarios on the published version ar
 **Control → Control adapters** lists registered external adapters and their health. Administrators register an adapter (its key is shown once), rotate keys, and enable or disable adapters. Each adapter also needs a NATS account in the XACT manifest; see `docs/cap/README.md`.
 
 Map data © OpenStreetMap contributors (ODbL). Simulation by Eclipse SUMO.
+
+## Corridors, green waves and coordination
+
+Analyze ▸ Corridors opens three views for a corridor created in the network editor:
+
+- **Green wave** shows the through greens at each intersection over three cycles and the widest band a vehicle at the design speed can drive in each direction. Edit offsets and press Evaluate, or Optimize to search for the widest bands. Apply writes the offsets into the draft network; publish it to use them.
+- **Time-space diagram** draws every vehicle of a run along the corridor, with each intersection's red and green. Flat parts are stops.
+- **Purdue coordination diagram** plots each arrival at an approach by cycle and time in cycle against the green. The results explorer lists arrivals on green and the platoon ratio for every approach.
+
+## Optimizing signal timing
+
+Simulate ▸ Optimize signal timing runs a sweep of cycle lengths, split shifts and offsets as one batch with the same seeds for each, ranks the combinations by a measure with confidence intervals, and applies the chosen one to the draft network.
+
+## Control strategies
+
+Besides fixed time, scenarios and variants can use the built-in actuated (MOVA-style), max-pressure, degree-of-saturation (SCATS-style) and cyclic optimizer (SCOOT-style) strategies, or SUMO's own actuated and delay-based programs. The SCATS-, SCOOT- and MOVA-style strategies are open approximations for comparison studies, not the commercial products. Turn on emissions in the scenario's Timing & simulation tab to add CO₂, NOx, particulates and fuel to results.
+
+## Saving state and forking
+
+During a run, Save state now in the run panel records the simulation. A finished run lists its saved states; Fork starts a new run from one, optionally with another controller, so two options can be compared from the same moment.
+
+## OD demand and calibration
+
+Simulate ▸ OD matrix and calibration shows the scenario's zones and origin-destination matrix with desire lines on the map. Edit cells, scale, or download and upload the matrix as CSV, then regenerate demand with the OD method. Import counts (detector or road, per interval) and Calibrate routes to fit them; the Calibration tab compares any run with the counts using the GEH statistic.
+
+## Incident templates
+
+Control ▸ Incident templates is the organisation's library. Apply a template to place it in a scenario on the map, or use From template in the scenario editor's Incidents tab. Any planned incident can be saved as a template.
+
+## Copying signal definitions
+
+The intersection inspector's Copy definitions to… copies groups, stages, plans and schedules to other intersections, matching movements by direction and turn. Preview shows how many movements matched and any problems; copies go to the draft network.
+
+## Refreshing from OpenStreetMap
+
+File ▸ Refresh from OpenStreetMap rebuilds the draft from a new download or upload, re-applies your road edits and lists the edits that no longer fit. Review the draft and publish it.
+
+## Reports
+
+The run panel and the comparison view have a PDF report: scenario and assumptions, a network map, measures, charts and data attribution.
+
+## Dashboard widgets
+
+Four widgets can be placed on ordinary XACT dashboards: Traffic: intersection status, corridor travel time, network KPIs and time-space diagram. Set the network (and the intersection or corridor) in the widget properties. They show live values while a simulation with a live view runs, and the last run otherwise.
+
+## Promotion
+
+File ▸ Promotion packages (admin) exports scenarios or networks with everything they depend on, for example from a test installation to production. On the target, upload the package: the dry run lists each object as new, changed, unchanged or in conflict, and what must be set afterwards (adapter keys). Apply is all or nothing and can be rolled back from History.
+
+## Scripting and reinforcement learning
+
+The Python SDK (`sdk/python`) can run any operation, queue comparison batches and read results as data frames, and offers a Gymnasium environment for training a controller through CAP. See docs/cap/README.md.

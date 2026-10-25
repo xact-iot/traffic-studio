@@ -122,7 +122,7 @@ func NewHost(cfg HostConfig) (*Host, error) {
 		in := &cfg.Inters[i]
 		h.inters[in.ID] = in
 		name := sc.Control.ControllerFor(in.ID)
-		if name == FixedTime || name == "" {
+		if _, native := NativePrograms[name]; name == FixedTime || name == "" || native {
 			continue
 		}
 		if !controllable[in.ID] {
@@ -557,10 +557,25 @@ func (h *Host) describe(g *group) *cap.Describe {
 		}
 		for _, st := range in.Stages {
 			minG, maxG, _ := ctrl.StageLimits(st.ID)
-			desc.Stages = append(desc.Stages, cap.StageDesc{ID: st.ID, Name: st.Name, Groups: st.Groups, MinGreenS: minG, MaxGreenS: maxG})
+			desc.Stages = append(desc.Stages, cap.StageDesc{ID: st.ID, Name: st.Name, Groups: st.Groups, MinGreenS: minG, MaxGreenS: maxG,
+				DemandDependent: st.DemandDependent, DemandDetectors: st.DemandDetectors, ExtensionDetectors: st.ExtensionDetectors, GapS: st.GapS})
 		}
+		current := ctrl.Status().Plan
 		for _, p := range in.Plans {
 			desc.Plans = append(desc.Plans, p.ID)
+			pd := cap.PlanDesc{ID: p.ID, OffsetS: p.OffsetS}
+			for i, ps := range p.Stages {
+				a, _ := ctrl.StageIndex(ps.Stage)
+				b, _ := ctrl.StageIndex(p.Stages[(i+1)%len(p.Stages)].Stage)
+				inter := ctrl.Interstage(a, b)
+				pd.Stages = append(pd.Stages, cap.PlanStage{Stage: ps.Stage, GreenS: ps.GreenS, InterstageS: inter})
+				pd.CycleS += ps.GreenS + inter
+			}
+			if p.ID == current {
+				desc.PlanDetails = append([]cap.PlanDesc{pd}, desc.PlanDetails...)
+			} else {
+				desc.PlanDetails = append(desc.PlanDetails, pd)
+			}
 		}
 		for _, det := range in.Detectors {
 			dd := cap.DetectorDesc{ID: det.ID, Type: det.Type, Lane: det.Lane, PosM: det.PosM, LengthM: det.LengthM, Purpose: det.Purpose}

@@ -97,10 +97,13 @@ type IntersectionDesc struct {
 	Stages       []StageDesc         `json:"stages"`
 	Transitions  map[string][]string `json:"transitions,omitempty"` // empty: all moves permitted
 	Plans        []string            `json:"plans,omitempty"`
-	Detectors    []DetectorDesc      `json:"detectors"`
-	Neighbours   []Neighbour         `json:"neighbours,omitempty"`
-	Timing       Timing              `json:"timing"`
-	Capabilities Capabilities        `json:"capabilities"`
+	// PlanDetails gives the stored plans in full; the first is the plan
+	// running when the run starts.
+	PlanDetails  []PlanDesc     `json:"plan_details,omitempty"`
+	Detectors    []DetectorDesc `json:"detectors"`
+	Neighbours   []Neighbour    `json:"neighbours,omitempty"`
+	Timing       Timing         `json:"timing"`
+	Capabilities Capabilities   `json:"capabilities"`
 }
 
 type GroupDesc struct {
@@ -117,6 +120,27 @@ type StageDesc struct {
 	Groups    []string `json:"groups"`
 	MinGreenS float64  `json:"min_green_s"`
 	MaxGreenS float64  `json:"max_green_s"`
+	// Demand-dependent stages should only run when called; extension
+	// detectors and gap time guide vehicle-actuated control.
+	DemandDependent    bool     `json:"demand_dependent,omitempty"`
+	DemandDetectors    []string `json:"demand_detectors,omitempty"`
+	ExtensionDetectors []string `json:"extension_detectors,omitempty"`
+	GapS               float64  `json:"gap_s,omitempty"`
+}
+
+// PlanDesc is a stored timing plan: the stage order and greens.
+type PlanDesc struct {
+	ID      string      `json:"id"`
+	OffsetS float64     `json:"offset_s"`
+	Stages  []PlanStage `json:"stages"`
+	CycleS  float64     `json:"cycle_s"`
+}
+
+type PlanStage struct {
+	Stage  string  `json:"stage"`
+	GreenS float64 `json:"green_s"`
+	// InterstageS is the interstage time after this stage's green.
+	InterstageS float64 `json:"interstage_s"`
 }
 
 type DetectorDesc struct {

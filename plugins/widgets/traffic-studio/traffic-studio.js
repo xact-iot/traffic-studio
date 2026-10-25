@@ -723,18 +723,20 @@
       const menus = [
         ['File', [eng && item('new-map', 'New network from map…'), eng && item('new-upload', 'Import OSM file…'),
           this.network && item('props', 'Network properties'), ready && item('open-network', this.network?.draft_version ? `Network editor (draft v${this.network.draft_version})` : 'Network editor…'), ready && item('dl-csv', 'Download signal audit (CSV)'),
-          ready && item('dl-geojson', 'Download signal audit (GeoJSON)'), this.network && item('close', 'Close network'),
+          ready && item('dl-geojson', 'Download signal audit (GeoJSON)'), eng && ready && item('open-refresh', 'Refresh from OpenStreetMap…'),
+          admin && item('open-promotion', 'Promotion packages…'), this.network && item('close', 'Close network'),
           admin && this.network && item('delete-net', 'Delete network…')]],
         ['View', [item('toggle-vehicles', (this.layers.vehicles ? '✓ ' : '') + 'Vehicles'), item('toggle-signals', (this.layers.signals ? '✓ ' : '') + 'Signals'),
           item('toggle-congestion', (this.layers.congestion ? '✓ ' : '') + 'Congestion'), item('toggle-detectors', (this.layers.detectors ? '✓ ' : '') + 'Detectors'),
           item('toggle-intersections', (this.layers.intersections ? '✓ ' : '') + 'Intersections'), this.geometry && item('fit', 'Fit network')]],
         ['Simulate', [item('start', 'Start', op && ready && !run, ''), item('pause', run?.state === 'paused' ? 'Resume' : 'Pause', op && !!run, 'Space'),
           item('step', 'Step', op && !!run, '.'), item('step-n', 'Step N seconds…', op && !!run), item('jump', 'Jump to time…', op && !!run), item('stop', 'Stop', op && !!run),
-          item('open-batches', 'Run batch…', op && ready), item('open-scenario', 'Scenario editor…', ready),
+          item('open-batches', 'Run batch…', op && ready), item('open-scenario', 'Scenario editor…', ready), item('open-od', 'OD matrix and calibration…', ready),
+          item('open-optimizer', 'Optimize signal timing…', op && ready),
           ...SPEEDS.map(s => item('speed-' + s, `Speed ${speedLabel(s)}${(run ? run.speed : (this.pendingSpeed ?? 1)) === s ? ' ✓' : ''}`, op))]],
         ['Analyze', [item('summary', 'Run summary', !!this.detail?.runs?.length), item('open-results', 'Results explorer…', !!this.detail?.runs?.length), item('open-compare', 'Compare runs…', !!this.detail?.runs?.length),
-          item('open-batches', 'Batch runs', ready), item('health', 'Network health report', !!this.detail?.versions?.length), admin && item('open-audit', 'Audit log')]],
-        ['Control', [item('open-adapters', 'Control adapters…'), ready && item('open-scenario', 'Control assignment (scenario editor)…')]],
+          item('open-corridor', 'Corridors: green wave, time-space, coordination…', ready), item('open-batches', 'Batch runs', ready), item('health', 'Network health report', !!this.detail?.versions?.length), admin && item('open-audit', 'Audit log')]],
+        ['Control', [item('open-adapters', 'Control adapters…'), ready && item('open-scenario', 'Control assignment (scenario editor)…'), item('open-templates', 'Incident templates…')]],
         ['Help', [item('shortcuts', 'Keyboard shortcuts'), item('about', 'About')]],
       ];
       this.$('.ts-menubar').innerHTML = menus.map(([name, items]) => `<div class="ts-menu"><button class="ts-mtitle" aria-haspopup="true">${name}</button><div class="ts-mdrop" role="menu">${items.filter(Boolean).join('') || '<span class="ts-mempty">Nothing available</span>'}</div></div>`).join('')
@@ -851,7 +853,7 @@
         ${d.conversion_error ? `<p class="warn">${esc(d.conversion_error)}</p>` : ''}
         <div class="ts-live-signal"></div>
         ${this.manualControlHTML(d)}
-        <div class="ts-actions"><button data-act="open-intersection" data-id="${d.id}">${this.can('engineer') ? 'Edit intersection…' : 'Open in editor'}</button></div>
+        <div class="ts-actions"><button data-act="open-intersection" data-id="${d.id}">${this.can('engineer') ? 'Edit intersection…' : 'Open in editor'}</button>${d.controllable && this.can('engineer') ? ` <button data-act="open-copy" data-id="${d.id}">Copy definitions to…</button>` : ''}</div>
         ${d.controllable ? `<div class="ts-subh">Stages (${esc(plan?.name || '')}, offset ${fmt(plan?.offset_s)} s)</div>
         <table class="ts-table"><tr><th>Stage</th><th>Groups</th><th>Green</th></tr>${(plan?.stages || []).map(ps => { const st = d.stages.find(x => x.id === ps.stage); return `<tr><td>${esc(ps.stage)}</td><td>${esc((st?.groups || []).join(', '))}</td><td>${fmt(ps.green_s)} s</td></tr>`; }).join('')}</table>
         <div class="ts-subh">Signal groups</div>
@@ -917,7 +919,10 @@
         ${r.error ? `<p class="warn">${esc(r.error)}</p>` : ''}
         ${live ? `<button data-act="watch" data-id="${r.id}">Watch live</button>` : ''}
         ${r.summary ? summaryHTML(r.summary) : ''}
-        <p><button class="ts-link" data-act="dl-manifest" data-id="${r.id}">Download run manifest</button></p>
+        <p><button class="ts-link" data-act="dl-manifest" data-id="${r.id}">Download run manifest</button>${r.summary ? ` · <button class="ts-link" data-act="run-report" data-id="${r.id}">PDF report</button>` : ''}</p>
+        ${live && this.can('operate') ? `<div class="ts-actions"><button data-act="run-save-state" data-id="${r.id}">Save state now</button> <span class="muted">Fork later from this moment to compare what-ifs.</span></div>` : ''}
+        ${(r.states || []).length ? `<div class="ts-subh">Saved states</div><ul class="ts-list">${r.states.map(st => `<li>${clock(st.sim_time)} <span class="muted">by ${esc(st.saved_by)}</span> ${this.can('operate') ? `<button data-act="run-fork" data-id="${r.id}" data-state="${esc(st.id)}">Fork…</button>` : ''}</li>`).join('')}</ul>` : ''}
+        ${r.fork_of ? `<p class="muted">Forked from run ${esc(r.fork_of.run_id.slice(-8))} at ${clock(r.fork_of.sim_time)}.</p>` : ''}
         ${r.on_draft ? '<p class="warn">Ran against an unpublished draft network version.</p>' : ''}${r.variant ? `<p>Variant <b>${esc(r.variant)}</b> (batch run)</p>` : ''}
         <div class="ts-actions">${r.state === 'completed' ? `<button data-act="open-results" data-id="${r.id}">Results…</button> <button data-act="open-compare" data-id="${r.id}">Compare…</button>` : ''}
           ${!live && this.can('operate') ? `<button data-act="run-rerun" data-id="${r.id}">Re-run</button>` : ''}
@@ -991,6 +996,7 @@
     // ---------- Events ----------
     onChange(e) {
       const t = e.target;
+      if (this.onChangeP3(t)) return;
       if (this.onChangeP2(t)) return;
       if (t.dataset.layer) { this.layers[t.dataset.layer] = t.checked; this.updateZoomLayers(); this.renderMenu(); return; }
       if (t.name === 'ts-speed') { this.setSpeed(Number(t.value)); return; }
@@ -1007,6 +1013,7 @@
       if (b.classList.contains('ts-mi')) this.shadowRoot.activeElement?.blur(); // close the menu
       if (act.startsWith('speed-')) { this.setSpeed(Number(act.slice(6))); return; }
       if (this.onClickP2(act, b, e)) return;
+      if (this.onClickP3(act, b, e)) return;
       if (act.startsWith('toggle-')) { const k = act.slice(7); this.layers[k] = !this.layers[k]; this.updateZoomLayers(); this.renderMenu(); this.renderLayers(); return; }
       switch (act) {
         case 'new-map': this.startImport('overpass'); break;
@@ -1084,6 +1091,7 @@
       <dt>Mean speed</dt><dd>${fmt(s.mean_speed_kmh, 1)} km/h</dd>
       <dt>Vehicle-km / hours</dt><dd>${fmt(s.vehicle_km)} km / ${fmt(s.vehicle_hours, 1)} h</dd><dt>Total delay</dt><dd>${fmt(s.total_delay_hours, 1)} h</dd>
       <dt>Vehicles</dt><dd>${fmt(s.inserted)} inserted, ${fmt(s.running_at_end)} still running, ${fmt(s.waiting_to_insert_at_end)} waiting</dd>
+      ${s.co2_kg ? `<dt>Emissions</dt><dd>${fmt(s.co2_kg)} kg CO₂, ${fmt(s.fuel_l)} l fuel, ${fmt(s.nox_g)} g NOx, ${fmt(s.pmx_g, 1)} g PM</dd>` : ''}
       <dt>Teleports</dt><dd>${fmt(s.teleports)}</dd><dt>Wall time</dt><dd>${fmt(s.wall_s, 1)} s (${fmt(s.mean_real_time_factor)}× real time)</dd>
     </dl>${(s.data_quality_notes || []).map(n => `<p class="warn">${esc(n)}</p>`).join('')}`;
   }
@@ -1177,7 +1185,7 @@
       this.renderWork();
       if (this.workLoaders[mode]) this.workLoaders[mode].call(this);
     },
-    closeWork() { this.work = null; this.highlight = null; this.heat = null; this.diffMap = null; this.pickMode = null; this.renderWork(); },
+    closeWork() { this.work = null; this.highlight = null; this.heat = null; this.diffMap = null; this.pickMode = null; this.odLines = null; this.renderWork(); },
     renderWork() {
       const el = this.$('.ts-work');
       if (!el) return;
@@ -1317,7 +1325,7 @@
       const metric = names.includes(w.metric) ? w.metric : names[0];
       const chart = metric ? lineChart([{ label: metric, values: ser[metric], color: PALETTE[0] }].concat(metric === 'queue_veh' && ser.est_queue_veh_detectors ? [{ label: 'detector estimate', values: ser.est_queue_veh_detectors, color: PALETTE[3] }] : []), { start: w.detail.start_s, interval: w.detail.interval_s, markAt: (o.measure_from_s - o.start_s) / (w.detail.interval_s || 60) }) : '';
       const inters = (o.intersections || []).map(r => `<tr class="ts-click" data-act="res-select" data-object="intersection" data-id="${r.id}" data-name="${esc(r.name)}"><td>${esc(r.name)}</td><td><b class="los los-${r.los}">${r.los}</b></td><td>${fmt(r.delay_s, 1)}</td><td>${fmt(r.throughput)}</td><td>${fmt(r.cycle_failures)}</td><td>${fmt(r.max_queue_veh)}</td></tr>`).join('');
-      const apps = (o.approaches || []).slice().sort((a, b) => b.delay_s - a.delay_s).slice(0, 40).map(a => `<tr class="ts-click" data-act="res-select" data-object="approach" data-id="${esc(a.edge)}" data-name="${esc(a.edge)}"><td><code>${esc(a.edge)}</code></td><td>${fmt(a.delay_s, 1)}</td><td>${fmt(a.queue_veh, 1)}</td><td>${fmt(a.max_queue_veh)}${a.spillback ? ' <span class="warn">spillback</span>' : ''}</td><td>${fmt(a.volume_vph)}</td><td>${fmt(a.dos, 2)}</td><td>${fmt(a.green_util, 2)}</td><td>${fmt(a.stops_per_veh, 2)}</td></tr>`).join('');
+      const apps = (o.approaches || []).slice().sort((a, b) => b.delay_s - a.delay_s).slice(0, 40).map(a => `<tr class="ts-click" data-act="res-select" data-object="approach" data-id="${esc(a.edge)}" data-name="${esc(a.edge)}"><td><code>${esc(a.edge)}</code></td><td>${fmt(a.delay_s, 1)}</td><td>${fmt(a.queue_veh, 1)}</td><td>${fmt(a.max_queue_veh)}${a.spillback ? ' <span class="warn">spillback</span>' : ''}</td><td>${fmt(a.volume_vph)}</td><td>${fmt(a.dos, 2)}</td><td>${fmt(a.green_util, 2)}</td><td>${fmt(a.stops_per_veh, 2)}</td><td>${a.arrivals ? `${fmt(a.percent_on_green)}% · ${fmt(a.platoon_ratio, 2)}` : ''}</td></tr>`).join('');
       const links = (o.links || []).slice(0, 25).map(l => `<tr class="ts-click" data-act="res-select" data-object="link" data-id="${esc(l.edge)}" data-name="${esc(l.edge)}"><td><code>${esc(l.edge)}</code></td><td>${fmt(l.travel_time_s, 1)}</td><td>${fmt(l.free_flow_s, 1)}</td><td>${fmt(l.tti, 2)}</td><td>${fmt(l.speed_kmh, 1)}</td><td>${fmt(l.volume_vph)}</td></tr>`).join('');
       const t = o.trips;
       const trips = t ? `<table class="ts-table"><tr><th>Class</th><th>Trips</th><th>Mean / median / 85th / 95th travel (s)</th><th>Mean / 95th delay (s)</th></tr>
@@ -1333,7 +1341,8 @@
         ${chart}
         <div class="ts-cols"><div><div class="ts-subh">Intersections (measurement period)</div><table class="ts-table"><tr><th>Intersection</th><th>LOS</th><th>Delay s/veh</th><th>Throughput</th><th>Cycle failures</th><th>Max queue</th></tr>${inters}</table></div>
         <div><div class="ts-subh">Trips</div>${trips}</div></div>
-        <div class="ts-subh">Approaches (worst 40 by delay)</div><table class="ts-table wide"><tr><th>Edge</th><th>Delay s/veh</th><th>Mean queue</th><th>Max queue</th><th>Volume veh/h</th><th>DoS</th><th>Green use</th><th>Stops/veh</th></tr>${apps}</table>
+        <div class="ts-subh">Approaches (worst 40 by delay)</div><table class="ts-table wide"><tr><th>Edge</th><th>Delay s/veh</th><th>Mean queue</th><th>Max queue</th><th>Volume veh/h</th><th>DoS</th><th>Green use</th><th>Stops/veh</th><th title="Arrivals on green and platoon ratio (KPI-07)">On green · PR</th></tr>${apps}</table>
+        <p class="muted">Purdue coordination diagrams and time-space diagrams: Analyze ▸ Corridors. <button class="ts-link" data-act="run-report" data-id="${w.runId}">PDF report of this run</button></p>
         <div class="ts-subh">Links (highest travel time index)</div><table class="ts-table wide"><tr><th>Edge</th><th>Travel s</th><th>Free flow s</th><th>TTI</th><th>Speed km/h</th><th>Volume veh/h</th></tr>${links}</table>`;
     },
 
@@ -1386,7 +1395,7 @@
         <div class="ts-inline"><label><input type="checkbox" data-change="cmp-diff" ${w.showDiff ? 'checked' : ''}> Difference map: links coloured by change in travel time</label>
           ${r.groups.length > 2 ? `<select data-change="cmp-diff-key">${r.groups.filter(g => g.key !== r.baseline).map(g => `<option value="${esc(g.key)}" ${g.key === w.diffKey ? 'selected' : ''}>${esc(g.label)}</option>`).join('')}</select>` : ''}
           ${w.showDiff ? '<span class="ts-legend"><span style="--c:#16a34a"></span>faster <span style="--c:#dc2626"></span>slower</span>' : ''}</div>
-        ${this.can('operate') ? `<form class="ts-inline" data-form="cmp-save"><input name="name" placeholder="Name this comparison"> <button data-act="cmp-save" type="button">Save comparison</button></form>` : ''}`;
+        <div class="ts-inline">${this.can('operate') ? `<form class="ts-inline" data-form="cmp-save"><input name="name" placeholder="Name this comparison"> <button data-act="cmp-save" type="button">Save comparison</button></form>` : ''} <button data-act="cmp-report">PDF report</button></div>`;
     },
   };
   // Generic binding for editor forms: data-bind="a.0.b" sets the value at
@@ -1412,8 +1421,11 @@
     async loadScenarioWork() {
       const w = this.work;
       try {
-        const [view, ad] = await Promise.all([this.api.call('get_scenario', { id: w.id }), this.api.call('list_adapters').catch(() => ({ adapters: [], builtins: ['fixed_time'] }))]);
+        const [view, ad, tpl] = await Promise.all([this.api.call('get_scenario', { id: w.id }), this.api.call('list_adapters').catch(() => ({ adapters: [], builtins: ['fixed_time'] })),
+          this.api.call('list_incident_templates').catch(() => ({ templates: [] }))]);
         w.view = view; w.controllers = ad.builtins.concat((ad.adapters || []).map(a => a.id));
+        w.descriptions = { ...(ad.descriptions || {}), ...Object.fromEntries((ad.adapters || []).map(a => [a.id, `External adapter: ${a.name}${a.description ? ' — ' + a.description : ''}`])) };
+        w.templates = tpl.templates || [];
         w.edit = deepCopy(view.effective);
         w.edit.name = view.name; w.edit.description = view.description; w.edit.tags = view.tags || [];
         w.error = null;
@@ -1448,7 +1460,10 @@
         const asg = new Map((c.assignments || []).map(a => [a.intersection, a.controller]));
         const rows = this.intersections.map(i => `<tr><td><input type="checkbox" class="sc-isel" value="${i.id}"></td><td>${esc(i.name)}${i.controllable ? '' : ' <span class="muted">(SUMO program)</span>'}</td><td>${esc(asg.get(i.id) || '(default)')}</td></tr>`).join('');
         body = `<div class="ts-subh">Control ${mark('control')}</div>
-          <label class="ts-field"><span>Default</span><select data-bind="control.default">${opts(c.default)}</select></label>
+          <label class="ts-field"><span>Default</span><select data-bind="control.default" data-rerender="1">${opts(c.default)}</select></label>
+          ${w.descriptions?.[c.default || 'fixed_time'] ? `<p class="muted">${esc(w.descriptions[c.default || 'fixed_time'])}</p>` : ''}
+          <details><summary>About the built-in strategies</summary><dl class="ts-kv">${Object.entries(w.descriptions || {}).filter(([k]) => !k.includes('_') || ['fixed_time', 'max_pressure', 'ds_split', 'cyclic_optimizer', 'sumo_actuated', 'sumo_delay_based'].includes(k)).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
+          <p class="muted">The SCATS-, SCOOT- and MOVA-style strategies are open approximations for comparison studies, not the commercial products.</p></details>
           <label class="ts-field"><span>Synchronization</span><select data-bind="control.sync"><option value="lockstep" ${c.sync !== 'realtime' ? 'selected' : ''}>Lockstep (deterministic)</option><option value="realtime" ${c.sync === 'realtime' ? 'selected' : ''}>Real time</option></select></label>
           <label class="ts-field"><span>Deadline</span>${num('control.deadline_s', c.deadline_s || 2, 'step="0.1" min="0.1"')} s per tick</label>
           <label class="ts-field"><span>Fallback after</span>${num('control.missed_limit', c.missed_limit || 3, 'min="1"')} missed deadlines</label>
@@ -1470,7 +1485,8 @@
           <table class="ts-table wide"><tr><th>Type</th><th>Name</th><th>Start (min after measurement start)</th><th>Duration (min, 0 = to end)</th><th>Where</th><th>Value</th><th></th></tr>
           ${list.map((x, i) => `<tr><td>${esc(INCIDENT_TYPES.find(t => t[0] === x.type)?.[1] || x.type)}</td><td>${inp(`incidents.${i}.name`, x.name)}</td>
             <td><input type="number" data-bind-min="incidents.${i}.start_s" value="${(x.start_s || 0) / 60}" step="1"></td><td><input type="number" data-bind-min="incidents.${i}.duration_s" value="${(x.duration_s || 0) / 60}" step="1" min="0"></td>
-            <td>${esc(where(x))}</td><td>${this.incidentValueFields(x, `incidents.${i}`)}</td><td><button data-act="sc-del" data-list="incidents" data-index="${i}">Remove</button></td></tr>`).join('') || '<tr><td colspan="7" class="muted">No planned incidents.</td></tr>'}</table>
+            <td>${esc(where(x))}</td><td>${this.incidentValueFields(x, `incidents.${i}`)}</td><td><button data-act="sc-del" data-list="incidents" data-index="${i}">Remove</button> <button class="ts-link" data-act="sc-tpl-save" data-index="${i}" title="Save to the organisation's template library">Save as template</button></td></tr>`).join('') || '<tr><td colspan="7" class="muted">No planned incidents.</td></tr>'}</table>
+          ${(w.templates || []).length ? `<div class="ts-inline">From template <select class="sc-tpl">${w.templates.map(t => `<option value="${esc(t.id)}">${esc(t.category ? t.category + ': ' : '')}${esc(t.name)}</option>`).join('')}</select> <button data-act="sc-tpl-add">Place on the map</button> <button class="ts-link" data-act="open-templates">Manage templates…</button></div>` : ''}
           <div class="ts-inline">Add <select class="sc-inc-type">${INCIDENT_TYPES.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select>
           <button data-act="sc-inc-pick">Pick location on the map</button> ${this.pickMode?.purpose === 'scenario-incident' ? `<span class="ts-hint">${esc(this.pickMode.hint)}</span> <button data-act="pick-cancel">Cancel</button>` : ''}</div>`;
       } else if (tab === 'demand') {
@@ -1497,7 +1513,9 @@
             <td><button data-act="sc-del" data-list="demand.vehicle_types" data-index="${i}">Remove</button></td></tr>`).join('') || '<tr><td colspan="10" class="muted">Default types: passenger, minibus_taxi, light_goods, heavy, bus, motorcycle. Add a row to change one (same ID) or add a type.</td></tr>'}</table>
           <button data-act="sc-add-type">Add or override a type</button>
           <div class="ts-subh">Regenerate demand</div>
-          <form class="ts-form" data-form="sc-regen"><p class="muted">Generates new traffic with the quick method (land use and road classes) for a new window, mix or profile. Saved as a new scenario revision.</p>
+          <form class="ts-form" data-form="sc-regen"><p class="muted">Generates new traffic for a new window, mix or profile, saved as a new scenario revision. The quick method spreads trips by land use and road class; the OD method builds a zone matrix with a gravity model that you can edit. <button class="ts-link" type="button" data-act="open-od" data-id="${v.id}">OD matrix and calibration…</button></p>
+            <label class="ts-field"><span>Method</span><select name="method"><option value="quick" ${d.method !== 'od' ? 'selected' : ''}>Quick (land use and road classes)</option><option value="od" ${d.method === 'od' ? 'selected' : ''}>Origin-destination matrix (gravity model)</option></select></label>
+            <label class="ts-field"><span>OD zones</span><input type="number" name="od_cell" value="${d.od_cell_m || 400}" min="150" max="2000" step="50"> m grid, deterrence <input type="number" name="od_beta" value="${d.od_beta || 0.08}" min="0.01" max="0.5" step="0.01"> per minute</label>
             <label class="ts-field"><span>Measurement start</span><input name="start_time" value="${esc(e.start_time)}" placeholder="HH:MM"></label>
             <label class="ts-field"><span>Duration</span><input type="number" name="duration" value="${e.duration_s / 60}" min="1"> min, warm-up <input type="number" name="warmup" value="${e.warmup_s / 60}" min="0"> min</label>
             <label class="ts-field"><span>Through traffic</span><input type="number" name="through" value="${Math.round((d.through_share || 0) * 100)}" min="0" max="100"> %</label>
@@ -1515,7 +1533,8 @@
           <label class="ts-field"><span>Seed</span>${num('sim.seed', e.sim.seed)}</label>
           <label class="ts-field"><span>Step length</span>${num('sim.step_length_s', e.sim.step_length_s, 'step="0.1" min="0.1" max="1"')} s</label>
           <label class="ts-field"><span>Control interval</span>${num('sim.control_interval_s', e.sim.control_interval_s, 'step="0.5" min="0.1" max="5"')} s</label>
-          <label class="ts-field"><span>Teleport after</span>${num('sim.time_to_teleport_s', e.sim.time_to_teleport_s, 'min="0"')} s stuck</label>`;
+          <label class="ts-field"><span>Teleport after</span>${num('sim.time_to_teleport_s', e.sim.time_to_teleport_s, 'min="0"')} s stuck</label>
+          <label class="ts-field"><span>Emissions</span><label>${chk('sim.emissions', e.sim.emissions)} record CO₂, NOx, particulates and fuel per trip (HBEFA; slower runs)</label></label>`;
       }
       const actions = eng ? `<div class="ts-actions"><button class="primary" data-act="sc-save">Save as revision ${v.revision + 1}</button>
         <button data-act="sc-dup">Duplicate…</button> <button data-act="sc-derive">Derive…</button> <button data-act="sc-delete">Delete…</button>
@@ -1552,6 +1571,7 @@
       if (e.sim.control_interval_s !== eff.sim.control_interval_s) ch.control_interval_s = e.sim.control_interval_s;
       if (e.sim.time_to_teleport_s !== eff.sim.time_to_teleport_s) ch.time_to_teleport_s = e.sim.time_to_teleport_s;
       if ((e.sim.rerouting_share || 0) !== (eff.sim.rerouting_share || 0)) ch.rerouting_share = e.sim.rerouting_share || 0;
+      if (!!e.sim.emissions !== !!eff.sim.emissions) ch.emissions = !!e.sim.emissions;
       if ((e.demand.run_scale || 1) !== (eff.demand.run_scale || 1)) ch.demand_scale = e.demand.run_scale || 1;
       if (!same(e.demand.vehicle_types, eff.demand.vehicle_types)) ch.vehicle_types = e.demand.vehicle_types || [];
       if (!same(e.demand.routes, eff.demand.routes)) ch.routes = e.demand.routes || [];
@@ -1572,8 +1592,13 @@
       const profile = f('profile').value.split(',').map(s => s.trim()).filter(Boolean).map(Number);
       if (mix.some(m => !Number.isFinite(m.share)) || profile.some(x => !Number.isFinite(x))) { this.flash('Check the mix (type:percent, …) and profile (numbers).', true); return; }
       if (!confirm('Regenerate demand for this scenario? This takes a minute or two and saves a new revision.')) return;
+      // Changing the zones or deterrence rebuilds the matrix, losing edits; send them only when changed.
+      const dem = w.edit.demand, odParams = {};
+      if (Number(f('od_cell').value) !== (dem.od_cell_m || 400)) odParams.od_cell_m = Number(f('od_cell').value);
+      if (Number(f('od_beta').value) !== (dem.od_beta || 0.08)) odParams.od_beta = Number(f('od_beta').value);
       const job = await this.callOk('regenerate_demand', { scenario_id: w.view.id, revision: w.view.revision, start_time: f('start_time').value, duration_s: Math.round(Number(f('duration').value) * 60),
-        warmup_s: Math.round(Number(f('warmup').value) * 60), through_share: Number(f('through').value) / 100, target_vc: Number(f('target_vc').value), vehicle_mix: mix, profile, load_test: f('load_test').checked }, 'Regenerating demand…');
+        warmup_s: Math.round(Number(f('warmup').value) * 60), through_share: Number(f('through').value) / 100, target_vc: Number(f('target_vc').value), vehicle_mix: mix, profile, load_test: f('load_test').checked,
+        method: f('method').value, ...odParams }, 'Regenerating demand…');
       if (job) this.watchWorkJob(job.id, async () => { await this.loadDetail(true); await this.loadScenarioWork(); });
     },
     watchWorkJob(id, done) {
@@ -1957,7 +1982,7 @@
       if (t.dataset.bind) {
         let v = bindVal(t);
         if (t.classList.contains('ts-ig')) { if (t.value === '') { const m = target.intergreens?.[t.dataset.bind.split('.')[1]]; if (m) delete m[t.dataset.bind.split('.')[2]]; return done(); } }
-        setPath(target, t.dataset.bind, v); return done();
+        setPath(target, t.dataset.bind, v); if (t.dataset.rerender) this.renderWork(); return done();
       }
       if (t.dataset.bindSet) { const arr = getPath(target, t.dataset.bindSet) || []; const next = t.checked ? [...new Set(arr.concat(t.value))] : arr.filter(x => x !== t.value); setPath(target, t.dataset.bindSet, next); return done(); }
       if (t.dataset.bindTags) { setPath(target, t.dataset.bindTags, t.value.split(',').map(s => s.trim()).filter(Boolean)); return true; }
@@ -1999,6 +2024,16 @@
         if (w?.mode === 'network' && kind === 'edge') { this.api.call('get_edge', { network_id: this.network.id, version: this.network.draft_version || 0, id: this.geometry.edges[data].id }).then(e => { w.edge = e; this.highlight = new Set([data]); this.renderWork(); }).catch(err => this.flash(err.message, true)); return true; }
         return false;
       }
+      if (pm.purpose === 'template') {
+        const want = pm.placement === 'lanes' || pm.placement === 'edges' ? 'edge' : pm.placement;
+        if (kind !== want) return false;
+        const where = {};
+        if (kind === 'edge') { const e = this.geometry.edges[data]; if (pm.placement === 'lanes') where.lanes = [e.id + '_0']; else where.edges = [e.id]; where.name = e.name || ''; }
+        else if (kind === 'intersection') where.intersection = this.intersections.find(i => i.tl_id === data)?.id;
+        else if (kind === 'detector') where.detector = data.id;
+        this.placeTemplate(where);
+        return true;
+      }
       if (pm.purpose === 'route' && kind === 'edge') { pm.edges.push(data); this.highlight = new Set(pm.edges); this.renderWork(); return true; }
       if (pm.purpose === 'entry' && kind === 'edge') {
         const n = Math.ceil(((w.edit.warmup_s || 0) + w.edit.duration_s) / 900);
@@ -2015,12 +2050,12 @@
           else if (pm.second) { pm.first = e.id; inc.edges = [e.id]; pm.inc = inc; this.flash('Now click the destination road.'); return true; }
           else if (['lane_closure', 'accident', 'stalled_vehicle'].includes(pm.type)) inc.lanes = [e.id + '_0'];
           else inc.edges = [e.id];
-          if (pm.type === 'speed_restriction') inc.speed_ms = 30 / 3.6;
-          if (pm.type === 'accident') inc.speed_ms = 20 / 3.6;
-          if (pm.type === 'demand_surge') inc.veh_per_hour = 600;
+          if (pm.type === 'speed_restriction') inc.speed_ms ||= 30 / 3.6;
+          if (pm.type === 'accident') inc.speed_ms ||= 20 / 3.6;
+          if (pm.type === 'demand_surge') inc.veh_per_hour ||= 600;
           inc.name = inc.name || (e.name || e.id);
-        } else if (kind === 'intersection') { const s = this.intersections.find(i => i.tl_id === data); inc.intersection = s.id; inc.name = s.name; if (pm.type === 'signal_failure') inc.mode = 'dark'; }
-        else if (kind === 'detector') { inc.detector = data.id; inc.name = data.name; inc.mode = 'stuck_on'; }
+        } else if (kind === 'intersection') { const s = this.intersections.find(i => i.tl_id === data); inc.intersection = s.id; inc.name = inc.name || s.name; if (pm.type === 'signal_failure') inc.mode ||= 'dark'; }
+        else if (kind === 'detector') { inc.detector = data.id; inc.name = inc.name || data.name; inc.mode ||= 'stuck_on'; }
         if (pm.purpose === 'scenario-incident') { (w.edit.incidents = w.edit.incidents || []).push(inc); this.setPick(null); }
         else { this.setPick(null); this.submitLiveIncident(inc); }
         return true;
@@ -2160,6 +2195,7 @@
       }
       if (this.diffMap) for (const [ei, pct] of this.diffMap) { if (Math.abs(pct) < 2) continue; stroke(ei, pct < 0 ? `rgba(22,163,74,${Math.min(1, 0.3 + Math.abs(pct) / 50)})` : `rgba(220,38,38,${Math.min(1, 0.3 + pct / 50)})`, 4); }
       if (this.highlight) for (const i of this.highlight) stroke(i, 'rgba(124,58,237,.85)', 7);
+      if (this.odLines) this.drawOD(ctx, pt);
       if (this.pickMode?.purpose === 'corridor') for (const id of this.pickMode.list) { const s = this.intersections.find(i => i.id === id); if (s) { const q = pt(s.lat, s.lon); ctx.fillStyle = '#7c3aed'; ctx.beginPath(); ctx.arc(q.x, q.y, 9, 0, 7); ctx.fill(); } }
     },
     addEdgeChanges() {
@@ -2188,6 +2224,610 @@
     },
   });
   Object.assign(TrafficStudio.prototype, P2);
+
+  // ---------- P3: corridors, optimizer, demand, templates, promotion ----------
+  // Time-space diagram (UI-14): trajectories as distance over time, with the
+  // signal greens each corridor intersection shows its through traffic.
+  function timeSpaceSVG(d, opts = {}) {
+    const trajs = d.trajectories || [];
+    if (!trajs.length) return '<p class="muted">No vehicles were recorded on this corridor.</p>';
+    let t0 = Infinity, t1 = -Infinity;
+    for (const t of trajs) for (const p of t) { t0 = Math.min(t0, p[0]); t1 = Math.max(t1, p[0]); }
+    if (opts.from != null) t0 = Math.max(t0, opts.from);
+    if (opts.window) t1 = Math.min(t1, t0 + opts.window);
+    const W = 760, H = 300, L = 120, B = 22, T = 8, R = 8, len = d.length_m || 1;
+    const x = t => L + (t - t0) / Math.max(1, t1 - t0) * (W - L - R), y = m => H - B - m / len * (H - B - T);
+    let s = '';
+    (d.intersection_m || []).forEach((m, i) => {
+      s += `<line x1="${L}" x2="${W - R}" y1="${y(m)}" y2="${y(m)}" stroke="#dc2626" stroke-width="3" stroke-opacity=".5"/>`;
+      for (const [a, b] of (d.greens || [])[i] || []) if (b >= t0 && a <= t1) s += `<line x1="${x(Math.max(a, t0))}" x2="${x(Math.min(b, t1))}" y1="${y(m)}" y2="${y(m)}" stroke="#16a34a" stroke-width="3"/>`;
+      s += `<text x="${L - 4}" y="${y(m) + 3}" text-anchor="end">${esc((opts.names || [])[i] || '')}</text>`;
+    });
+    for (const t of trajs) {
+      const pts = t.filter(p => p[0] >= t0 && p[0] <= t1).map(p => `${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`);
+      if (pts.length > 1) s += `<polyline points="${pts.join(' ')}" fill="none" stroke="currentColor" stroke-opacity=".4" stroke-width=".8"/>`;
+    }
+    for (let k = 0; k <= 6; k++) { const tt = t0 + k * (t1 - t0) / 6; s += `<text x="${x(tt)}" y="${H - 6}" text-anchor="middle">${clock(tt)}</text>`; }
+    return `<svg class="ts-chart ts-ts" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="max-height:340px">${s}</svg>`;
+  }
+  // Purdue coordination diagram (UI-17): each dot is an arrival, plotted by
+  // cycle (x) and time in cycle (y); the green band shows when it was green.
+  function pcdSVG(cycles) {
+    if (!cycles?.length) return '<p class="muted">No cycles recorded.</p>';
+    const W = 760, H = 260, L = 40, B = 22, T = 8, R = 8;
+    const maxC = Math.max(...cycles.map(c => c.cycle_s));
+    const x = i => L + i / cycles.length * (W - L - R), y = s => H - B - s / maxC * (H - B - T), cw = (W - L - R) / cycles.length;
+    let s = '';
+    cycles.forEach((c, i) => {
+      s += `<rect x="${x(i)}" y="${y(c.cycle_s)}" width="${Math.max(1, cw)}" height="${y(c.green_start_s) - y(c.cycle_s)}" fill="#16a34a" opacity=".22"/>`;
+      for (const a of c.arrivals || []) s += `<circle cx="${(x(i) + cw / 2).toFixed(1)}" cy="${y(a).toFixed(1)}" r="1.4" fill="${a >= c.green_start_s ? '#15803d' : '#b91c1c'}"/>`;
+    });
+    for (let k = 0; k <= 4; k++) { const v = maxC * k / 4; s += `<text x="${L - 4}" y="${y(v) + 3}" text-anchor="end">${fmt(v)}</text>`; }
+    const step = Math.max(1, Math.ceil(cycles.length / 8));
+    for (let i = 0; i < cycles.length; i += step) s += `<text x="${x(i)}" y="${H - 6}">${clock(cycles[i].start_s).slice(0, 5)}</text>`;
+    return `<svg class="ts-chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${s}</svg><div class="ts-legend2"><span><i style="background:#16a34a;opacity:.4"></i>green</span><span><i style="background:#15803d"></i>arrival on green</span><span><i style="background:#b91c1c"></i>arrival on red</span><span class="muted">y: seconds since the start of red</span></div>`;
+  }
+  // Green wave (UI-15): one cycle-repeating band diagram per direction.
+  function greenWaveSVG(g, offsets) {
+    const stops = g.stops || [], C = g.cycle_s, v = g.speed_kmh / 3.6, len = g.length_m || stops[stops.length - 1]?.dist_m || 1;
+    const W = 760, H = 300, L = 120, B = 22, T = 8, R = 8, span = 3 * C;
+    const x = t => L + t / span * (W - L - R), y = m => H - B - m / len * (H - B - T);
+    let s = '';
+    stops.forEach((st, i) => {
+      const off = offsets[i];
+      s += `<line x1="${L}" x2="${W - R}" y1="${y(st.dist_m)}" y2="${y(st.dist_m)}" stroke="#dc2626" stroke-width="4" stroke-opacity=".55"/>`;
+      for (let k = -1; k < 4; k++) for (const [a, b] of st.out || []) {
+        const ga = off + a + k * C, gb = off + b + k * C;
+        if (gb < 0 || ga > span) continue;
+        s += `<line x1="${x(Math.max(0, ga))}" x2="${x(Math.min(span, gb))}" y1="${y(st.dist_m)}" y2="${y(st.dist_m)}" stroke="#16a34a" stroke-width="4"/>`;
+      }
+      s += `<text x="${L - 4}" y="${y(st.dist_m) + 3}" text-anchor="end">${esc(st.name)}</text>`;
+    });
+    const band = (bd, out, color) => {
+      if (!bd?.valid || !(bd.width_s > 0)) return;
+      for (let k = 0; k < 3; k++) {
+        const t = bd.start_s + k * C, d0 = stops[0].dist_m, d1 = stops[stops.length - 1].dist_m, tt = (d1 - d0) / v;
+        const [ya, yb] = out ? [y(d0), y(d1)] : [y(d1), y(d0)];
+        s += `<polygon points="${x(t)},${ya} ${x(t + bd.width_s)},${ya} ${x(t + bd.width_s + tt)},${yb} ${x(t + tt)},${yb}" fill="${color}" opacity=".18" stroke="${color}"/>`;
+      }
+    };
+    band(g.view?.outbound, true, '#2563eb');
+    band(g.view?.inbound, false, '#7c3aed');
+    for (let k = 0; k <= 6; k++) s += `<text x="${x(k * span / 6)}" y="${H - 6}" text-anchor="middle">${fmt(k * span / 6)} s</text>`;
+    return `<svg class="ts-chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="max-height:340px">${s}</svg>`;
+  }
+  // GEH scatter (DEM-15): modelled against observed with the 1:1 line.
+  function gehScatter(rows) {
+    if (!rows?.length) return '<p class="muted">No counts could be compared with this run.</p>';
+    const W = 360, H = 260, P = 34, hi = Math.max(1, ...rows.flatMap(r => [r.observed, r.modelled])) * 1.05;
+    const x = v => P + v / hi * (W - P - 8), y = v => H - P + 8 - v / hi * (H - P - 8);
+    let s = `<line x1="${x(0)}" y1="${y(0)}" x2="${x(hi)}" y2="${y(hi)}" stroke="#64748b" stroke-dasharray="4 3"/>`;
+    for (const r of rows) s += `<circle cx="${x(r.observed)}" cy="${y(r.modelled)}" r="3" fill="${r.geh < 5 ? '#16a34a' : r.geh < 10 ? '#d97706' : '#dc2626'}"><title>${esc(r.site)} ${clock(r.start_s).slice(0, 5)}: observed ${r.observed}, modelled ${r.modelled}, GEH ${r.geh}</title></circle>`;
+    s += `<text x="${W / 2}" y="${H - 4}" text-anchor="middle">observed</text><text x="10" y="${H / 2}" transform="rotate(-90 10 ${H / 2})" text-anchor="middle">modelled</text>`;
+    return `<svg class="ts-chart" viewBox="0 0 ${W} ${H}" style="max-width:380px">${s}</svg>`;
+  }
+  const PLACEMENT_HINT = { lanes: 'Click the road to block (its first lane).', edges: 'Click the road.', intersection: 'Click the intersection.', detector: 'Click the detector (zoom in).', none: '' };
+
+  const P3 = {
+    p3Title: { corridor: 'Corridors: green wave, time-space and coordination', optimizer: 'Signal timing optimizer', od: 'Origin-destination demand and calibration', templates: 'Incident templates', promotion: 'Promotion packages', copy: 'Copy signal definitions', refresh: 'Refresh from OpenStreetMap' },
+
+    // ----- corridors (UI-14, UI-15, UI-17) -----
+    async loadCorridorWork() {
+      const w = this.work, cors = this.network?.corridors || [];
+      w.corridorId = w.corridorId || cors[0]?.id;
+      w.tab = w.tab || 'wave';
+      const runs = (this.detail?.runs || []).filter(r => r.state === 'completed');
+      w.runId = w.runId || runs[0]?.id;
+      if (!w.corridorId) { this.renderWork(); return; }
+      const cor = cors.find(c => c.id === w.corridorId);
+      this.highlight = cor ? new Set(cor.edges.map(e => this.edgeIndex(e))) : null;
+      try {
+        if (w.tab === 'wave') {
+          const g = await this.api.call('green_wave', { network_id: this.network.id, version: this.network.draft_version || 0, corridor_id: w.corridorId, speed_kmh: w.speed || 50, offsets: w.offsets || {}, optimize: !!w.optimize });
+          w.gw = g; w.optimize = false;
+          w.gwOffsets = g.optimized ? g.optimized.offsets : g.offsets;
+          g.view = g.optimized || g;
+        } else if (w.tab === 'ts' && w.runId) {
+          w.ts = await this.api.call('get_results', { run_id: w.runId, object: 'corridor', id: w.corridorId });
+        } else if (w.tab === 'pcd' && w.runId) {
+          const ov = await this.api.call('get_results', { run_id: w.runId, interval_s: 900 });
+          w.approaches = (ov.approaches || []).filter(a => a.arrivals > 0);
+          w.approach = w.approach && w.approaches.some(a => a.edge === w.approach) ? w.approach : w.approaches[0]?.edge;
+          w.pcd = w.approach ? await this.api.call('get_results', { run_id: w.runId, object: 'pcd', id: w.approach }) : null;
+        }
+        w.error = null;
+      } catch (e) { w.error = e.message; }
+      this.renderWork();
+    },
+    corridorView() {
+      const w = this.work, cors = this.network?.corridors || [];
+      if (!cors.length) return '<p class="muted">This network has no corridors yet. Create one in the network editor (File ▸ Network editor ▸ Corridors).</p>';
+      const runs = (this.detail?.runs || []).filter(r => r.state === 'completed');
+      const head = `<div class="ts-inline"><label>Corridor <select data-change="cor-id">${cors.map(c => `<option value="${c.id}" ${c.id === w.corridorId ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
+        ${w.tab !== 'wave' ? `<label>Run <select data-change="cor-run">${runs.map(r => `<option value="${r.id}" ${r.id === w.runId ? 'selected' : ''}>${esc(r.scenario_name)}${r.variant ? ' · ' + esc(r.variant) : ''} · seed ${r.seed} · ${esc(shortTime(r.created_at))}</option>`).join('')}</select></label>` : ''}</div>`
+        + tabsHTML([['wave', 'Green wave'], ['ts', 'Time-space diagram'], ['pcd', 'Purdue coordination diagram']], w.tab, 'cor-tab');
+      if (w.error) return head + `<p class="warn">${esc(w.error)}</p>`;
+      if (w.tab === 'wave') {
+        const g = w.gw;
+        if (!g) return head + '<p class="muted">Loading…</p>';
+        const offs = w.gwOffsets || g.offsets;
+        const view = { ...g, view: w.preview || g.view };
+        const bw = b => b?.valid ? `${fmt(b.width_s, 1)} s (${fmt(b.width_s / g.cycle_s * 100)}% of the cycle)` : 'none';
+        const rows = g.stops.map((st, i) => `<tr><td>${esc(st.name)}</td><td>${fmt(st.dist_m)} m</td><td>${fmt(st.cycle_s)} s</td><td><input type="number" class="gw-off" data-id="${st.id}" value="${fmt(offs[i], 0)}" min="0" max="${st.cycle_s}" step="1" style="width:70px"> s</td><td class="muted">${fmt(st.offset_s)} s</td></tr>`).join('');
+        return head + `${(g.warnings || []).map(x => `<p class="warn">${esc(x)}</p>`).join('')}
+          <div class="ts-inline"><label>Design speed <input type="number" class="gw-speed" value="${g.speed_kmh}" min="10" max="120" step="5" style="width:70px"> km/h</label>
+            <button data-act="gw-eval">Evaluate offsets</button> <button class="primary" data-act="gw-opt">Optimize offsets</button>
+            ${this.can('engineer') ? '<button data-act="gw-apply">Apply offsets to the draft</button>' : ''}</div>
+          <p>Bandwidth outbound <b>${bw((w.preview || g.view).outbound)}</b>, inbound <b>${bw((w.preview || g.view).inbound)}</b>${g.optimized ? ` <span class="good">(optimized from ${bw(g.outbound)} / ${bw(g.inbound)})</span>` : ''}.</p>
+          ${greenWaveSVG(view, offs)}
+          <div class="ts-legend2"><span><i style="background:#16a34a"></i>green for the through movement</span><span><i style="background:#2563eb;opacity:.4"></i>outbound band</span><span><i style="background:#7c3aed;opacity:.4"></i>inbound band</span><span class="muted">Three cycles; distance up the corridor.</span></div>
+          <table class="ts-table"><tr><th>Intersection</th><th>Distance</th><th>Cycle</th><th>Offset</th><th>Current</th></tr>${rows}</table>`;
+      }
+      if (!runs.length) return head + '<p class="muted">Run a simulation to record corridor trajectories and signal cycles.</p>';
+      if (w.tab === 'ts') {
+        const d = w.ts;
+        if (!d) return head + '<p class="muted">Loading…</p>';
+        const names = (d.intersections || []).map(id => this.intersections.find(i => i.id === id)?.name || '');
+        const win = w.tsWindow || 900;
+        let t0 = Infinity, t1 = -Infinity;
+        for (const t of d.trajectories || []) for (const p of t) { t0 = Math.min(t0, p[0]); t1 = Math.max(t1, p[0]); }
+        const from = Number.isFinite(w.tsFrom) ? w.tsFrom : Math.max(t0, t1 - win);
+        return head + `<div class="ts-inline"><label>Window <select data-change="ts-window">${[[300, '5 min'], [900, '15 min'], [1800, '30 min'], [3600, '1 h'], [86400, 'all']].map(([v, l]) => `<option value="${v}" ${v === win ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+          ${Number.isFinite(t0) ? `<input type="range" min="${Math.floor(t0)}" max="${Math.max(Math.floor(t0), Math.floor(t1 - Math.min(win, t1 - t0)))}" value="${Math.floor(from)}" data-change="ts-from" style="width:260px"> ${clock(from).slice(0, 5)}` : ''}
+          <span class="muted">${(d.trajectories || []).length} vehicles, sampled every ${fmt(d.sample_s)} s</span></div>
+          ${timeSpaceSVG(d, { from, window: win, names })}
+          <div class="ts-legend2"><span><i style="background:#16a34a"></i>green</span><span><i style="background:#dc2626;opacity:.6"></i>red</span><span class="muted">Each line is a vehicle; flat parts are stops.</span></div>`;
+      }
+      const opts = (w.approaches || []).map(a => `<option value="${esc(a.edge)}" ${a.edge === w.approach ? 'selected' : ''}>${esc(this.intersections.find(i => i.id === a.intersection)?.name || a.intersection)} · ${esc(a.edge)} · ${fmt(a.percent_on_green)}% on green</option>`).join('');
+      const t = w.pcd?.totals;
+      return head + `${opts ? `<div class="ts-inline"><label>Approach <select data-change="pcd-approach">${opts}</select></label></div>` : '<p class="muted">No approach recorded arrivals in this run.</p>'}
+        ${t ? `<p>Arrivals ${fmt(t.arrivals)} · on green <b>${fmt(t.percent_on_green)}%</b> · platoon ratio <b>${fmt(t.platoon_ratio, 2)}</b> <span class="muted">(above 1: progression helps; below 1: platoons meet red)</span></p>` : ''}
+        ${w.pcd ? pcdSVG(w.pcd.cycles) : ''}`;
+    },
+
+    // ----- optimizer (UI-20) -----
+    async loadOptimizerWork() {
+      const w = this.work;
+      if (w.batchId) {
+        try { w.result = await this.api.call('optimizer_results', { batch_id: w.batchId }); w.error = null; } catch (e) { w.error = e.message; }
+        clearTimeout(this.optTimer);
+        if (w.result && ['queued', 'running'].includes(w.result.batch.state)) this.optTimer = setTimeout(() => this.work?.mode === 'optimizer' && this.loadOptimizerWork(), 2500);
+      }
+      this.renderWork();
+    },
+    optimizerView() {
+      const w = this.work, scs = this.detail?.scenarios || [], cors = this.network?.corridors || [];
+      const form = `<form class="ts-form" data-form="opt-new"><div class="ts-subh">Sweep signal timing</div>
+        <p class="muted">Each combination runs as a batch variant with the same seeds and is ranked by the measure. Timings stay within the safety rules; apply the best one to the draft network for review.</p>
+        <label class="ts-field"><span>Scenario</span><select name="scenario">${scs.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></label>
+        <label class="ts-field"><span>Intersections</span><select name="target"><option value="">all controllable intersections</option>${cors.map(c => `<option value="cor:${c.id}">corridor ${esc(c.name)}</option>`).join('')}</select></label>
+        <label class="ts-field"><span>Cycle lengths</span><input name="cycles" value="${esc(w.cycles || '60, 80, 100')}" placeholder="s, e.g. 60, 80, 100"></label>
+        <label class="ts-field"><span>Split shifts</span><input name="splits" value="${esc(w.splits || '0')}" placeholder="s to the first stage, e.g. -6, 0, 6"></label>
+        <label class="ts-field"><span>Offsets</span><input name="offsets" value="${esc(w.offsetsText || '0')}" placeholder="s, e.g. 0, 10, 20"></label>
+        <label class="ts-field"><span>Seeds</span><input name="seeds" value="1-3"></label>
+        <label class="ts-field"><span>Rank by</span><select name="measure">${[['mean_delay_s', 'mean delay per trip'], ['mean_travel_time_s', 'mean travel time'], ['total_delay_h', 'total delay'], ['trips', 'trips completed'], ['co2_kg', 'CO2 (emissions on)']].map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label>
+        ${this.can('operate') ? '<button class="primary" type="button" data-act="opt-start">Start optimizer</button>' : ''}</form>`;
+      if (w.error) return form + `<p class="warn">${esc(w.error)}</p>`;
+      const r = w.result;
+      if (!r) return form;
+      const b = r.batch;
+      const rows = r.rows.map((x, i) => `<tr ${i === 0 ? 'class="sel"' : ''}><td>${esc(x.variant)}</td><td>${esc(x.params)}</td><td><b>${fmt(x.mean, 1)}</b> ± ${fmt(x.ci95, 1)}</td><td>${x.variant === 'base' ? '' : `<span class="${(r.lower_is_better ? x.vs_base_pct < 0 : x.vs_base_pct > 0) ? 'good' : 'warn'}">${x.vs_base_pct > 0 ? '+' : ''}${fmt(x.vs_base_pct, 1)}%</span>${x.p < 0.05 ? ' *' : ''}`}</td><td>${x.runs}</td>
+        <td>${x.variant !== 'base' && this.can('engineer') ? `<button data-act="opt-apply" data-id="${esc(x.variant)}">Apply to draft</button>` : ''}</td></tr>`).join('');
+      return form + `<div class="ts-subh">${esc(b.name)}: ${esc(b.state)} (${b.done}/${b.total} runs${b.remaining_s ? `, about ${fmt(b.remaining_s / 60)} min left` : ''})</div>
+        <div class="ts-progress"><i style="width:${b.total ? b.done / b.total * 100 : 0}%"></i></div>
+        <table class="ts-table wide"><tr><th>Variant</th><th>Timing</th><th>${esc(r.measure.replace(/_/g, ' '))}</th><th>vs current</th><th>Runs</th><th></th></tr>${rows}</table>
+        <p class="muted">* significant at p &lt; 0.05 (Welch's t-test). <button class="ts-link" data-act="open-compare-batch" data-id="${b.id}">Compare in detail…</button></p>`;
+    },
+
+    // ----- OD demand and calibration (DEM-03, DEM-08, DEM-13..15) -----
+    async loadODWork() {
+      const w = this.work;
+      w.scenarioId = w.scenarioId || this.scenarioId();
+      try {
+        const [od, sc] = await Promise.all([this.api.call('get_od', { scenario_id: w.scenarioId }), this.api.call('get_scenario', { id: w.scenarioId })]);
+        w.od = od; w.sc = sc; w.error = null;
+        const runs = (this.detail?.runs || []).filter(r => r.state === 'completed' && r.scenario_id === w.scenarioId);
+        w.runId = w.runId && runs.some(r => r.id === w.runId) ? w.runId : runs[0]?.id;
+        w.report = w.runId && (sc.effective.demand.counts || []).length ? await this.api.call('calibration_report', { run_id: w.runId }).catch(e => ({ error: e.message })) : null;
+        this.showDesireLines();
+      } catch (e) { w.error = e.message; }
+      this.renderWork();
+    },
+    showDesireLines() {
+      const w = this.work, od = w?.od;
+      if (!od) { this.odLines = null; return; }
+      const lines = [];
+      od.matrix.forEach((row, i) => row.forEach((v, j) => { if (i !== j && v > 0) lines.push([od.zones[i], od.zones[j], v]); }));
+      lines.sort((a, b) => b[2] - a[2]);
+      const top = lines.slice(0, w.lineCount || 150), hi = top[0]?.[2] || 1;
+      this.odLines = { lines: top, hi, zones: od.zones, focus: w.focusZone };
+    },
+    odView() {
+      const w = this.work, scs = this.detail?.scenarios || [];
+      const head = `<div class="ts-inline"><label>Scenario <select data-change="od-scenario">${scs.map(s => `<option value="${s.id}" ${s.id === w.scenarioId ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label></div>`;
+      if (w.error) return head + `<p class="warn">${esc(w.error)}</p>`;
+      const od = w.od;
+      if (!od) return head + '<p class="muted">Loading…</p>';
+      const eng = this.can('engineer'), d = w.sc.effective.demand;
+      const tab = w.tab || 'matrix';
+      const tabs = tabsHTML([['matrix', 'OD matrix'], ['counts', `Counts (${(d.counts || []).length})`], ['calibration', 'Calibration']], tab, 'od-tab');
+      let body = '';
+      if (tab === 'matrix') {
+        const order = od.zones.map((z, i) => i).sort((a, b) => (od.zones[b].origins + od.zones[b].destinations) - (od.zones[a].origins + od.zones[a].destinations));
+        const show = order.slice(0, w.showAll ? order.length : 14);
+        const cell = (i, j) => eng ? `<input type="number" class="od-cell" data-from="${esc(od.zones[i].id)}" data-to="${esc(od.zones[j].id)}" value="${od.matrix[i][j] ? Math.round(od.matrix[i][j]) : ''}" min="0" step="1" style="width:56px">` : fmt(od.matrix[i][j]);
+        body = `<p>${od.saved ? 'Saved matrix' : 'Matrix estimated now (not saved yet)'}: ${od.zones.length} zones, <b>${fmt(od.total)}</b> trips in the window. ${esc(od.note || '')}
+          ${od.in_use ? '<span class="good">The scenario generates its demand from this matrix.</span>' : '<span class="muted">The scenario uses the quick method; regenerate with the OD method to use the matrix.</span>'}</p>
+          <div class="ts-inline"><label>Desire lines <select data-change="od-lines">${[50, 150, 400, 2000].map(n => `<option ${n === (w.lineCount || 150) ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+            <label>Focus <select data-change="od-focus"><option value="">all zones</option>${od.zones.map(z => `<option value="${esc(z.id)}" ${z.id === w.focusZone ? 'selected' : ''}>${esc(z.name)}${z.external ? ' (gateway)' : ''}</option>`).join('')}</select></label>
+            <button data-act="od-csv">Download CSV</button> ${eng ? '<label class="ts-link">Upload CSV <input type="file" accept=".csv,text/csv" data-change="od-upload" hidden></label>' : ''}</div>
+          <div style="overflow:auto;max-height:340px"><table class="ts-table"><tr><th>From \\ To (trips/h)</th>${show.map(j => `<th title="${esc(od.zones[j].name)}">${esc(od.zones[j].id)}</th>`).join('')}<th>Origins</th></tr>
+          ${show.map(i => `<tr><th title="${esc(od.zones[i].name)}">${esc(od.zones[i].id)}</th>${show.map(j => `<td>${i === j ? '' : cell(i, j)}</td>`).join('')}<td>${fmt(od.zones[i].origins)}</td></tr>`).join('')}</table></div>
+          <div class="ts-inline"><button class="ts-link" data-act="od-all">${w.showAll ? 'Show the busiest zones only' : `Show all ${od.zones.length} zones`}</button></div>
+          ${eng ? `<div class="ts-actions"><button class="primary" data-act="od-save">Save edits</button> Scale all by <input type="number" class="od-scale" value="100" min="10" max="500" step="5" style="width:64px"> % <button data-act="od-scale">Scale</button>
+            <button data-act="od-regen">Regenerate demand from the matrix</button></div>` : ''}`;
+      } else if (tab === 'counts') {
+        body = `<p class="muted">Counts per detector or road per interval, as CSV: <code>kind,site,start,minutes,count</code> where kind is <code>detector</code> or <code>edge</code> and start is HH:MM. Example: <code>detector,SL_123_0,07:00,15,182</code></p>
+          <table class="ts-table"><tr><th>Kind</th><th>Site</th><th>Start</th><th>Minutes</th><th>Count</th></tr>${(d.counts || []).slice(0, 200).map(c => `<tr><td>${esc(c.kind)}</td><td><code>${esc(c.site)}</code></td><td>${clock(c.start_s).slice(0, 5)}</td><td>${fmt(c.duration_s / 60)}</td><td>${fmt(c.count)}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">No counts imported.</td></tr>'}</table>
+          ${eng ? `<textarea class="od-counts" rows="6" placeholder="detector,SL_..._0,07:00,15,182"></textarea>
+          <div class="ts-inline"><label><input type="checkbox" class="od-replace"> Replace existing counts</label> <button class="primary" data-act="od-counts">Import counts</button></div>` : ''}`;
+      } else {
+        const cal = d.calibration;
+        const runs = (this.detail?.runs || []).filter(r => r.state === 'completed' && r.scenario_id === w.scenarioId);
+        const rep = w.report;
+        body = `${cal ? `<p>Last calibration: ${fmt(cal.counts)} counts; GEH under 5 for <b>${fmt(cal.geh_under5_before_pct)}%</b> before and <b>${fmt(cal.geh_under5_after_pct)}%</b> after; ${fmt(cal.vehicles_in)} → ${fmt(cal.vehicles_out)} vehicles. ${esc(cal.note || '')}</p>` : '<p class="muted">Not calibrated yet.</p>'}
+          ${eng ? `<div class="ts-actions"><button class="primary" data-act="od-calibrate" ${(d.counts || []).length ? '' : 'disabled'}>Calibrate routes to the counts</button><span class="muted">Re-weights and samples the routes so counted flows match (iterative proportional fitting); saved as a new revision.</span></div>` : ''}
+          <div class="ts-subh">Check a run against the counts (GEH)</div>
+          ${runs.length ? `<label>Run <select data-change="od-run">${runs.map(r => `<option value="${r.id}" ${r.id === w.runId ? 'selected' : ''}>${esc(shortTime(r.created_at))} · seed ${r.seed}</option>`).join('')}</select></label>` : '<p class="muted">Run the scenario to compare it with the counts.</p>'}
+          ${rep?.error ? `<p class="warn">${esc(rep.error)}</p>` : rep ? `<p>GEH under 5 for <b class="${rep.meets_target ? 'good' : 'warn'}">${fmt(rep.geh_under5_pct, 1)}%</b> of ${rep.rows.length} counts (target ${rep.target_pct}%). ${(rep.notes || []).map(esc).join(' ')}</p>
+            <div class="ts-cols"><div>${gehScatter(rep.rows)}</div><div style="max-height:280px;overflow:auto"><table class="ts-table"><tr><th>Site</th><th>Start</th><th>Observed</th><th>Modelled</th><th>GEH</th></tr>${rep.rows.slice().sort((a, b) => b.geh - a.geh).map(r => `<tr><td><code>${esc(r.site)}</code></td><td>${clock(r.start_s).slice(0, 5)}</td><td>${fmt(r.observed)}</td><td>${fmt(r.modelled)}</td><td class="${r.geh < 5 ? 'good' : 'warn'}">${fmt(r.geh, 1)}</td></tr>`).join('')}</table></div></div>` : ''}`;
+      }
+      return head + tabs + `<div class="ts-tabpane">${body}</div>`;
+    },
+    drawOD(ctx, pt) {
+      const o = this.odLines;
+      if (!o) return;
+      const byId = new Map(o.zones.map(z => [z.id, z]));
+      for (const [a, b, v] of o.lines) {
+        if (o.focus && a.id !== o.focus && b.id !== o.focus) continue;
+        const p = pt(a.lat, a.lon), q = pt(b.lat, b.lon);
+        ctx.strokeStyle = `rgba(124,58,237,${0.15 + 0.6 * v / o.hi})`; ctx.lineWidth = 1 + 7 * v / o.hi; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(p.x, p.y);
+        const mx = (p.x + q.x) / 2 - (q.y - p.y) * 0.15, my = (p.y + q.y) / 2 + (q.x - p.x) * 0.15;
+        ctx.quadraticCurveTo(mx, my, q.x, q.y); ctx.stroke();
+      }
+      for (const z of o.zones) {
+        const p = pt(z.lat, z.lon), r = 3 + Math.sqrt(z.origins + z.destinations) / 6;
+        ctx.fillStyle = z.external ? '#ea580c' : '#7c3aed'; ctx.globalAlpha = z.id === o.focus ? 1 : 0.75;
+        ctx.beginPath(); ctx.arc(p.x, p.y, Math.min(14, r), 0, 7); ctx.fill(); ctx.globalAlpha = 1;
+      }
+      void byId;
+    },
+
+    // ----- incident templates (INC-05) -----
+    async loadTemplatesWork() {
+      try { this.work.list = (await this.api.call('list_incident_templates')).templates; this.work.error = null; } catch (e) { this.work.error = e.message; }
+      this.renderWork();
+    },
+    templatesView() {
+      const w = this.work;
+      if (w.error) return `<p class="warn">${esc(w.error)}</p>`;
+      if (!w.list) return '<p class="muted">Loading…</p>';
+      const eng = this.can('engineer'), scs = this.detail?.scenarios || [];
+      const label = t => INCIDENT_TYPES.find(x => x[0] === t)?.[1] || t;
+      const rows = w.list.map(t => `<tr><td><b>${esc(t.name)}</b>${t.description ? `<br><span class="muted">${esc(t.description)}</span>` : ''}</td><td>${esc(t.category || '')}</td><td>${esc(label(t.incident.type))}</td><td>${t.incident.duration_s ? fmt(t.incident.duration_s / 60) + ' min' : 'to the end'}</td><td>${t.builtin ? '<span class="muted">built in</span>' : esc(t.created_by || '')}</td>
+        <td>${this.network && eng ? `<button data-act="tpl-apply" data-id="${esc(t.id)}">Apply to a scenario…</button>` : ''} ${!t.builtin && eng ? `<button data-act="tpl-edit" data-id="${esc(t.id)}">Edit</button> <button class="ts-del" data-act="tpl-del" data-id="${esc(t.id)}" title="Delete">${TRASH_ICON}</button>` : ''}</td></tr>`).join('');
+      const ed = w.editing;
+      const form = eng ? `<form class="ts-form" data-form="tpl"><div class="ts-subh">${ed?.id ? 'Edit template' : 'New template'}</div>
+        <label class="ts-field"><span>Name</span><input name="name" value="${esc(ed?.name || '')}" maxlength="120"></label>
+        <label class="ts-field"><span>Category</span><input name="category" value="${esc(ed?.category || '')}" placeholder="Crashes, Works, Events…"></label>
+        <label class="ts-field"><span>Description</span><input name="description" value="${esc(ed?.description || '')}" size="50"></label>
+        <label class="ts-field"><span>Type</span><select name="type">${INCIDENT_TYPES.map(([k, l]) => `<option value="${k}" ${k === ed?.incident?.type ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        <label class="ts-field"><span>Duration</span><input type="number" name="duration" value="${(ed?.incident?.duration_s || 1800) / 60}" min="0"> min (0 = to the end)</label>
+        <label class="ts-field"><span>Speed limit</span><input type="number" name="speed" value="${ed?.incident?.speed_ms ? Math.round(ed.incident.speed_ms * 3.6) : ''}" placeholder="km/h, speed restrictions"></label>
+        <label class="ts-field"><span>Mode</span><input name="mode" value="${esc(ed?.incident?.mode || '')}" placeholder="dark, flashing, stuck_on…"></label>
+        <label class="ts-field"><span>Value</span><input type="number" name="value" value="${ed?.incident?.value ?? ''}" step="0.05" placeholder="weather speed factor, fault value"></label>
+        <button class="primary" type="button" data-act="tpl-save">${ed?.id ? 'Save' : 'Add to library'}</button> ${ed ? '<button type="button" data-act="tpl-new">New</button>' : ''}</form>` : '';
+      const pick = this.pickMode?.purpose === 'template' ? `<div class="ts-callout"><b>${esc(this.pickMode.tpl.name)}</b> → <select class="tpl-scenario">${scs.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select> at <input type="number" class="tpl-start" value="10" min="0" style="width:60px"> min after measurement start. <span class="ts-hint">${esc(PLACEMENT_HINT[this.pickMode.placement] || '')}</span> ${this.pickMode.placement === 'none' ? '<button class="primary" data-act="tpl-place">Add</button>' : ''} <button data-act="pick-cancel">Cancel</button></div>` : '';
+      return `${pick}<p class="muted">Templates are shared by everyone in the organisation. Apply one to place it in a scenario; the scenario keeps its own copy.</p>
+        <table class="ts-table wide"><tr><th>Template</th><th>Category</th><th>Type</th><th>Duration</th><th>By</th><th></th></tr>${rows}</table>${form}`;
+    },
+    async placeTemplate(where) {
+      const pm = this.pickMode, f = s => this.$(s);
+      const payload = { scenario_id: f('.tpl-scenario').value, template_id: pm.tpl.id, start_s: Number(f('.tpl-start').value) * 60, ...where };
+      this.setPick(null);
+      const r = await this.callOk('apply_incident_template', payload, `${pm.tpl.name} added to the scenario.`);
+      if (r) this.loadDetail(true);
+    },
+
+    // ----- promotion packages (SCN-07, PRM-01..09) -----
+    async loadPromotionWork() {
+      const w = this.work;
+      try {
+        const [p, nets, tpls] = await Promise.all([this.api.call('list_promotions'), this.api.call('list_networks'), this.api.call('list_incident_templates')]);
+        w.list = p.promotions; w.networks = nets.networks.filter(n => n.status === 'ready'); w.templates = tpls.templates.filter(t => !t.builtin);
+        w.scenarios = w.scenarios || {};
+        for (const n of w.networks) if (!w.scenarios[n.id]) w.scenarios[n.id] = (await this.api.call('list_scenarios', { network_id: n.id })).scenarios;
+        w.error = null;
+      } catch (e) { w.error = e.message; }
+      this.renderWork();
+      clearTimeout(this.promTimer);
+      if ((w.list || []).some(p => p.state === 'exporting')) this.promTimer = setTimeout(() => this.work?.mode === 'promotion' && this.loadPromotionWork(), 2000);
+    },
+    promotionView() {
+      const w = this.work;
+      if (!this.can('admin')) return '<p class="warn">Promotion packages need the admin permission.</p>';
+      if (w.error) return `<p class="warn">${esc(w.error)}</p>`;
+      if (!w.list) return '<p class="muted">Loading…</p>';
+      const tab = w.tab || 'export';
+      const tabs = tabsHTML([['export', 'Export'], ['import', 'Import'], ['history', `History (${w.list.length})`]], tab, 'prom-tab');
+      let body = '';
+      if (tab === 'export') {
+        body = `<p class="muted">Choose scenarios or networks; everything they need is added: network versions with their OpenStreetMap snapshot and edits, intersections and plans, demand files, parent scenarios, region profile and adapter registrations (without keys). Runs, results, audit logs and secrets are never exported.</p>
+          ${w.networks.map(n => `<div class="ts-batch"><label><input type="checkbox" class="prom-net" value="${n.id}"> <b>${esc(n.name)}</b> (active version ${n.active_version})</label>
+            <div style="padding-left:22px">${(w.scenarios[n.id] || []).map(s => `<label style="display:block"><input type="checkbox" class="prom-sc" value="${s.id}"> ${esc(s.name)} <span class="muted">rev ${s.revision}</span></label>`).join('')}</div></div>`).join('')}
+          ${w.templates.length ? `<div class="ts-subh">Incident templates</div>${w.templates.map(t => `<label style="display:block"><input type="checkbox" class="prom-tpl" value="${esc(t.id)}"> ${esc(t.name)}</label>`).join('')}` : ''}
+          <div class="ts-actions"><button class="primary" data-act="prom-export">Export package</button></div>`;
+      } else if (tab === 'import') {
+        const p = w.current, rep = p && w.report;
+        body = `<p class="muted">Upload a package exported from another installation of this organisation. A dry run shows what would change; nothing changes until you apply. Applying is all or nothing and can be rolled back.</p>
+          <div class="ts-inline"><label class="ts-link"><b>Choose package…</b> <input type="file" accept=".tspkg,application/gzip" data-change="prom-upload" hidden></label></div>
+          ${p ? `<div class="ts-callout"><b>${esc(p.filename || 'package')}</b> from <b>${esc(p.installation)}</b>, checksum <code>${esc(p.checksum.slice(0, 16))}…</code></div>` : ''}
+          ${rep ? `${rep.warnings.map(x => `<p class="warn">${esc(x)}</p>`).join('')}
+            <p>${['new', 'changed', 'unchanged', 'conflict'].map(k => `${rep.counts[k] || 0} ${k}`).join(' · ')}</p>
+            <table class="ts-table wide"><tr><th>Object</th><th>Kind</th><th>Result</th><th>Details</th></tr>${rep.items.map(it => `<tr><td>${esc(it.name)}</td><td>${esc(it.kind.replace(/_/g, ' '))}</td><td><b class="${it.status === 'conflict' ? 'warn' : it.status === 'unchanged' ? 'muted' : 'good'}">${esc(it.status)}</b></td><td>${esc(it.note || '')}${(it.diff || []).length ? `<ul class="ts-list">${it.diff.map(d => `<li>${esc(d)}</li>`).join('')}</ul>` : ''}</td></tr>`).join('')}</table>
+            ${rep.missing_secrets.length ? `<div class="ts-callout warn"><b>Set after applying:</b><ul>${rep.missing_secrets.map(s => `<li>${esc(s.name)}: ${esc(s.what)}</li>`).join('')}</ul></div>` : ''}
+            <div class="ts-actions">${rep.can_apply ? '' : '<label><input type="checkbox" class="prom-overwrite"> Overwrite the conflicting objects</label>'}
+              <button class="primary" data-act="prom-apply" ${p.state === 'applied' ? 'disabled' : ''}>Apply package</button></div>` : ''}`;
+      } else {
+        body = `<table class="ts-table wide"><tr><th>When</th><th>Direction</th><th>State</th><th>From</th><th>Checksum</th><th>By</th><th></th></tr>${w.list.map(p => `<tr><td>${esc(new Date(p.applied_at || p.created_at).toLocaleString())}</td><td>${esc(p.direction)}</td><td>${esc(p.state.replace('_', ' '))}${p.error ? ` <span class="warn" title="${esc(p.error)}">!</span>` : ''}</td><td>${esc(p.installation)}</td><td><code>${esc((p.checksum || '').slice(0, 12))}</code></td><td>${esc(p.applied_by || p.created_by)}</td>
+          <td>${p.direction === 'export' && p.state === 'exported' ? `<button data-act="prom-dl" data-id="${p.id}">Download</button>` : ''}${p.direction === 'import' && p.state === 'uploaded' ? `<button data-act="prom-review" data-id="${p.id}">Dry run…</button>` : ''}${p.state === 'applied' ? `<button data-act="prom-rollback" data-id="${p.id}">Roll back…</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No packages yet.</td></tr>'}</table>`;
+      }
+      return tabs + `<div class="ts-tabpane">${body}</div>`;
+    },
+    async promotionDryRun(id) {
+      const w = this.work;
+      w.current = (w.list || []).find(p => p.id === id) || w.current;
+      w.report = await this.callOk('promotion_dry_run', { id });
+      w.tab = 'import'; this.renderWork();
+    },
+
+    // ----- copy signal definitions (INT-10) -----
+    copyView() {
+      const w = this.work, src = this.intersections.find(i => i.id === w.sourceId);
+      const targets = this.intersections.filter(i => i.controllable && i.id !== w.sourceId);
+      const res = w.result;
+      return `<p>Copy the signal groups, stages, plans, schedule, transitions and intergreens of <b>${esc(src?.name || '')}</b> to other intersections. Movements are matched by approach direction and turn; review each copy before publishing.</p>
+        <div class="ts-picklist">${targets.map(i => `<label><input type="checkbox" class="cp-t" value="${i.id}" ${(w.targets || []).includes(i.id) ? 'checked' : ''}> ${esc(i.name)}</label>`).join('')}</div>
+        <div class="ts-inline"><label>Turn the source by <select class="cp-rot"><option value="0">auto (best match)</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select></label>
+          <button data-act="cp-preview">Preview</button> ${this.can('engineer') ? '<button class="primary" data-act="cp-apply">Copy to the draft</button>' : ''}</div>
+        ${res ? res.results.map(r => `<div class="ts-batch"><div><b>${esc(r.name || r.target_id)}</b> ${r.applied ? '<span class="good">copied</span>' : ''} ${r.error ? `<span class="warn">${esc(r.error)}</span>` : ''} <span class="muted">${r.matched ?? 0} of ${(r.movements || []).length} movements matched${r.rotate_deg ? `, turned ${r.rotate_deg}°` : ''}</span></div>
+          ${(r.warnings || []).map(x => `<p class="muted">${esc(x)}</p>`).join('')}${(r.problems || []).map(x => `<p class="warn">${esc(x)}</p>`).join('')}</div>`).join('') : ''}`;
+    },
+
+    // ----- OSM refresh (NET-07) -----
+    refreshView() {
+      const w = this.work, job = w.job, res = job?.result;
+      return `<p>Download the area again from OpenStreetMap (or upload a newer extract), rebuild the network in the draft and re-apply your road edits. Intersections whose movements did not change keep their signal plans. Edits that no longer fit are reported here and in the health report.</p>
+        <div class="ts-inline"><label><input type="radio" name="rf-src" value="overpass" checked> Download from OpenStreetMap</label>
+          <label><input type="radio" name="rf-src" value="upload"> Upload an OSM file <input type="file" class="rf-file" accept=".osm,.xml,.gz"></label>
+          ${this.can('engineer') ? '<button class="primary" data-act="rf-start">Refresh the draft</button>' : ''}</div>
+        ${job ? `<ul class="ts-steps">${job.steps.map(s => `<li class="${s.state}"><span class="ts-step-i"></span>${esc(s.label)} <span class="muted">${esc(s.detail || '')}</span></li>`).join('')}</ul>${job.error ? `<p class="warn">${esc(job.error)}</p>` : ''}` : ''}
+        ${res ? `<div class="ts-subh">Draft version ${res.version.number}: ${res.reapplied} edits re-applied, ${res.conflicts.length} could not be</div>
+          ${res.conflicts.length ? `<ul class="ts-list">${res.conflicts.map(c => `<li class="warn">${esc(c)}</li>`).join('')}</ul>` : '<p class="good">No conflicts.</p>'}
+          <div class="ts-subh">Changes from version ${res.version.base_number}</div><ul class="ts-list">${(res.diff || []).slice(0, 80).map(d => `<li>${esc(d)}</li>`).join('') || '<li class="muted">None</li>'}</ul>
+          <div class="ts-actions"><button data-act="open-network">Review in the network editor…</button></div>` : ''}`;
+    },
+    async startRefresh() {
+      const w = this.work, src = this.$('[name=rf-src]:checked')?.value || 'overpass';
+      let payload = { network_id: this.network.id, source: src };
+      if (src === 'upload') {
+        const file = this.$('.rf-file')?.files?.[0];
+        if (!file) { this.flash('Choose an OSM file first.', true); return; }
+        const res = await this.api.rest(`/api/v1/uploads?filename=${encodeURIComponent(file.name)}`, { method: 'POST', body: file }).catch(e => { this.flash(e.message, true); return null; });
+        if (!res) return;
+        payload.upload_id = (await res.json()).id;
+      }
+      const job = await this.callOk('refresh_network', payload, 'Refreshing from OpenStreetMap…');
+      if (!job) return;
+      const poll = async () => {
+        try { w.job = await this.api.call('get_job', { id: job.id }); } catch { setTimeout(poll, 3000); return; }
+        this.renderWork();
+        if (['running', 'queued'].includes(w.job.state)) setTimeout(poll, 1500);
+        else if (w.job.state === 'completed') { await this.loadDetail(true); await this.loadGeometry(false); this.flash('The draft was rebuilt from the new snapshot.'); this.renderWork(); }
+      };
+      poll();
+    },
+
+    // ----- dispatch -----
+    onClickP3(act, b) {
+      const w = this.work, id = b.dataset.id;
+      switch (act) {
+        case 'open-corridor': this.openWork('corridor', { canDock: true, dock: true, title: this.p3Title.corridor }); return true;
+        case 'open-optimizer': this.openWork('optimizer', { title: this.p3Title.optimizer }); return true;
+        case 'open-od': this.openWork('od', { canDock: true, dock: true, title: this.p3Title.od, scenarioId: id }); return true;
+        case 'open-templates': this.openWork('templates', { canDock: true, title: this.p3Title.templates }); return true;
+        case 'open-promotion': this.openWork('promotion', { title: this.p3Title.promotion }); return true;
+        case 'open-refresh': this.openWork('refresh', { title: this.p3Title.refresh }); return true;
+        case 'open-copy': this.openWork('copy', { title: this.p3Title.copy, sourceId: id }); return true;
+        case 'open-compare-batch': this.openWork('compare', { batchId: id, canDock: true }); return true;
+        case 'run-report': this.download(`/api/v1/runs/${id}/report.pdf`, `run-${id.slice(-8)}.pdf`); return true;
+        case 'cmp-report': {
+          const r = w?.result;
+          const q = w.batchId ? `batch_id=${encodeURIComponent(w.batchId)}` : `run_ids=${encodeURIComponent((w.runIds || []).join(','))}`;
+          if (r) this.download(`/api/v1/comparisons/report.pdf?${q}&baseline=${encodeURIComponent(r.baseline)}`, 'comparison.pdf');
+          return true;
+        }
+        case 'run-save-state': this.callOk('save_state', { run_id: id }, 'State saved; fork from it in the run panel.').then(() => this.loadDetail(true)); return true;
+        case 'run-fork': {
+          const ctl = prompt('Fork from this state. Controller for the new run (fixed_time, actuated, max_pressure, ds_split, cyclic_optimizer, an adapter ID), or empty to keep the original control:', '');
+          if (ctl === null) return true;
+          this.callOk('fork_run', { run_id: id, state_id: b.dataset.state, control: ctl.trim() ? { default: ctl.trim() } : null, speed: this.pendingSpeed ?? 1 }, 'Forked run started.')
+            .then(r => { if (r) { this.events = []; this.watchRun(r.id); this.loadDetail(true); } });
+          return true;
+        }
+        // corridors
+        case 'cor-tab': w.tab = id; this.loadCorridorWork(); return true;
+        case 'gw-eval': case 'gw-opt': {
+          w.speed = Number(this.$('.gw-speed')?.value) || 50;
+          w.offsets = Object.fromEntries([...this.shadowRoot.querySelectorAll('.gw-off')].map(i => [i.dataset.id, Number(i.value)]));
+          w.optimize = act === 'gw-opt'; w.preview = null;
+          if (w.optimize) w.offsets = {};
+          this.loadCorridorWork(); return true;
+        }
+        case 'gw-apply': {
+          const offs = Object.fromEntries([...this.shadowRoot.querySelectorAll('.gw-off')].map(i => [i.dataset.id, Number(i.value)]));
+          if (confirm('Write these offsets into the active plan of each corridor intersection in the draft network?')) this.callOk('apply_offsets', { network_id: this.network.id, offsets: offs }, 'Offsets written to the draft.').then(() => this.loadDetail(true));
+          return true;
+        }
+        // optimizer
+        case 'opt-start': {
+          const f = b.closest('form'), v = n => f.querySelector(`[name=${n}]`).value;
+          const nums = s => s.split(/[,\s]+/).filter(Boolean).map(Number).filter(Number.isFinite);
+          w.cycles = v('cycles'); w.splits = v('splits'); w.offsetsText = v('offsets');
+          const target = v('target');
+          const payload = { scenario_id: v('scenario'), cycles: nums(v('cycles')), split_shifts: nums(v('splits')), offsets: nums(v('offsets')), seeds: parseSeeds(v('seeds')), measure: v('measure') };
+          if (target.startsWith('cor:')) payload.corridor_id = target.slice(4);
+          this.callOk('start_optimizer', payload, 'Optimizer queued.').then(r => { if (r) { w.batchId = r.id; this.loadOptimizerWork(); } });
+          return true;
+        }
+        case 'opt-apply': if (confirm(`Write the plans of ${id} into the draft network?`)) this.callOk('apply_optimizer', { batch_id: w.batchId, variant: id }, 'Plans written to the draft network; review and publish them in the network editor.').then(() => this.loadDetail(true)); return true;
+        // OD
+        case 'od-tab': w.tab = id; this.renderWork(); return true;
+        case 'od-all': w.showAll = !w.showAll; this.renderWork(); return true;
+        case 'od-csv': this.download(`/api/v1/scenarios/${w.scenarioId}/od.csv`, 'od-matrix.csv'); return true;
+        case 'od-save': {
+          const cells = [...this.shadowRoot.querySelectorAll('.od-cell')].filter(i => i.dataset.dirty).map(i => ({ from: i.dataset.from, to: i.dataset.to, trips_per_hour: Number(i.value) || 0 }));
+          if (!cells.length) { this.flash('Nothing changed.'); return true; }
+          this.callOk('update_od', { scenario_id: w.scenarioId, revision: w.sc.revision, cells }, 'Matrix saved. Regenerate demand to use it.').then(r => r && this.loadODWork());
+          return true;
+        }
+        case 'od-scale': { const pct = Number(this.$('.od-scale').value); this.callOk('update_od', { scenario_id: w.scenarioId, revision: w.sc.revision, scale: pct / 100 }, `Matrix scaled to ${pct}%.`).then(r => r && this.loadODWork()); return true; }
+        case 'od-regen': {
+          if (!confirm('Regenerate the scenario\'s demand from the OD matrix? This takes a minute or two and saves a new revision.')) return true;
+          this.callOk('regenerate_demand', { scenario_id: w.scenarioId, revision: w.sc.revision, method: 'od', load_test: true }, 'Generating trips from the matrix…').then(job => job && this.watchWorkJob(job.id, async () => { await this.loadDetail(true); this.loadODWork(); }));
+          return true;
+        }
+        case 'od-counts': this.callOk('import_counts', { scenario_id: w.scenarioId, revision: w.sc.revision, csv: this.$('.od-counts').value, replace: this.$('.od-replace').checked }).then(r => { if (r) { this.flash(`Imported ${r.imported} counts${r.problems?.length ? `; ${r.problems.length} lines skipped: ${r.problems.slice(0, 3).join(' ')}` : ''}.`, !!r.problems?.length); this.loadODWork(); } }); return true;
+        case 'od-calibrate': this.callOk('calibrate_demand', { scenario_id: w.scenarioId, revision: w.sc.revision }, 'Calibrating routes to the counts…').then(job => job && this.watchWorkJob(job.id, async () => { await this.loadDetail(true); w.tab = 'calibration'; this.loadODWork(); })); return true;
+        // templates
+        case 'tpl-new': w.editing = null; this.renderWork(); return true;
+        case 'tpl-edit': w.editing = deepCopy(w.list.find(t => t.id === id)); this.renderWork(); return true;
+        case 'tpl-del': if (confirm('Delete this template? Scenarios that used it keep their incidents.')) this.callOk('delete_incident_template', { id }, 'Template deleted.').then(() => this.loadTemplatesWork()); return true;
+        case 'tpl-save': {
+          const f = b.closest('form'), v = n => f.querySelector(`[name=${n}]`).value;
+          const inc = { type: v('type'), duration_s: Number(v('duration')) * 60 };
+          if (v('speed')) inc.speed_ms = Number(v('speed')) / 3.6;
+          if (v('mode')) inc.mode = v('mode');
+          if (v('value') !== '') inc.value = Number(v('value'));
+          const t = { ...(w.editing || {}), name: v('name'), category: v('category'), description: v('description'), incident: inc };
+          delete t.placement;
+          this.callOk('save_incident_template', { template: t, revision: w.editing?.revision || 0 }, 'Template saved.').then(r => { if (r) { w.editing = null; this.loadTemplatesWork(); } });
+          return true;
+        }
+        case 'tpl-apply': { const t = w.list.find(x => x.id === id); this.setPick({ purpose: 'template', tpl: t, placement: t.placement, target: t.placement === 'lanes' || t.placement === 'edges' ? 'edge' : t.placement }); this.renderWork(); return true; }
+        case 'tpl-place': this.placeTemplate({}); return true;
+        case 'sc-tpl-add': {
+          const tid = this.$('.sc-tpl')?.value, t = (w.templates || []).find(x => x.id === tid);
+          if (!t) return true;
+          this.setPick({ purpose: 'scenario-incident', type: t.incident.type, target: { lanes: 'edge', edges: 'edge', intersection: 'intersection', detector: 'detector' }[t.placement] || 'edge', hint: PLACEMENT_HINT[t.placement], inc: { ...deepCopy(t.incident), name: t.name, start_s: 0 } });
+          if (t.placement === 'none') { (w.edit.incidents = w.edit.incidents || []).push({ ...deepCopy(t.incident), name: t.name, start_s: 0 }); this.setPick(null); }
+          this.renderWork(); return true;
+        }
+        case 'sc-tpl-save': {
+          const inc = w.edit.incidents[Number(b.dataset.index)], name = prompt('Template name', inc.name || '');
+          if (name) this.callOk('save_incident_template', { template: { name, incident: inc } }, 'Saved to the template library.');
+          return true;
+        }
+        // promotion
+        case 'prom-tab': w.tab = id; this.renderWork(); return true;
+        case 'prom-export': {
+          const vals = cls => [...this.shadowRoot.querySelectorAll(cls + ':checked')].map(i => i.value);
+          const sel = { network_ids: vals('.prom-net'), scenario_ids: vals('.prom-sc'), template_ids: vals('.prom-tpl') };
+          if (!sel.network_ids.length && !sel.scenario_ids.length && !sel.template_ids.length) { this.flash('Choose what to export.', true); return true; }
+          this.callOk('export_package', sel, 'Exporting… the package appears under History.').then(r => { if (r) { w.tab = 'history'; this.loadPromotionWork(); } });
+          return true;
+        }
+        case 'prom-dl': { const p = w.list.find(x => x.id === id); this.download(`/api/v1/packages/${id}`, p?.filename || 'package.tspkg'); return true; }
+        case 'prom-review': this.promotionDryRun(id); return true;
+        case 'prom-apply': {
+          const p = w.current, over = !!this.$('.prom-overwrite')?.checked;
+          if (!confirm(`Apply the package from ${p.installation} (checksum ${p.checksum.slice(0, 12)}…)? It is applied all or nothing and can be rolled back.`)) return true;
+          this.callOk('apply_promotion', { id: p.id, overwrite_conflicts: over }, 'Applying…').then(r => {
+            if (!r) return;
+            const poll = async () => {
+              const job = await this.api.call('get_job', { id: r.job.id }).catch(() => null);
+              if (job && ['running', 'queued'].includes(job.state)) { setTimeout(poll, 1500); return; }
+              if (job?.state === 'completed') this.flash('Package applied.'); else this.flash(job?.error || 'The package was not applied.', true);
+              w.tab = 'history'; w.report = null; this.loadPromotionWork(); this.refreshNetworks();
+            };
+            poll();
+          });
+          return true;
+        }
+        case 'prom-rollback': if (confirm('Roll back this promotion? Objects it created are removed and changed ones get their previous content back as new revisions.')) this.callOk('rollback_promotion', { id }, 'Promotion rolled back.').then(() => { this.loadPromotionWork(); this.refreshNetworks(); }); return true;
+        // copy
+        case 'cp-preview': case 'cp-apply': {
+          const targets = [...this.shadowRoot.querySelectorAll('.cp-t:checked')].map(i => i.value);
+          if (!targets.length) { this.flash('Choose the intersections to copy to.', true); return true; }
+          w.targets = targets;
+          const apply = act === 'cp-apply';
+          if (apply && !confirm(`Copy the definitions to ${targets.length} intersection(s) in the draft network?`)) return true;
+          this.callOk('copy_intersection', { network_id: this.network.id, source_id: w.sourceId, target_ids: targets, rotate_deg: Number(this.$('.cp-rot').value), apply }, apply ? 'Copied to the draft.' : '')
+            .then(r => { if (r) { w.result = r; this.renderWork(); if (apply) this.loadDetail(true); } });
+          return true;
+        }
+        case 'rf-start': this.startRefresh(); return true;
+      }
+      return false;
+    },
+    onChangeP3(t) {
+      const w = this.work, ch = t.dataset.change;
+      if (!w || !ch) { if (t.classList?.contains('od-cell')) t.dataset.dirty = '1'; return false; }
+      switch (ch) {
+        case 'cor-id': w.corridorId = t.value; w.offsets = {}; w.gw = null; w.ts = null; this.loadCorridorWork(); return true;
+        case 'cor-run': w.runId = t.value; this.loadCorridorWork(); return true;
+        case 'ts-window': w.tsWindow = Number(t.value); w.tsFrom = undefined; this.renderWork(); return true;
+        case 'ts-from': w.tsFrom = Number(t.value); this.renderWork(); return true;
+        case 'pcd-approach': w.approach = t.value; this.loadCorridorWork(); return true;
+        case 'od-scenario': w.scenarioId = t.value; w.od = null; this.loadODWork(); return true;
+        case 'od-run': w.runId = t.value; this.loadODWork(); return true;
+        case 'od-lines': w.lineCount = Number(t.value); this.showDesireLines(); return true;
+        case 'od-focus': w.focusZone = t.value; this.showDesireLines(); return true;
+        case 'od-upload': {
+          const file = t.files?.[0];
+          if (file) file.text().then(csv => this.callOk('update_od', { scenario_id: w.scenarioId, revision: w.sc.revision, csv, replace_all: confirm('Replace the whole matrix with the file? (Cancel: update only the pairs in the file.)') }, 'Matrix uploaded.')).then(r => r && this.loadODWork());
+          return true;
+        }
+        case 'prom-upload': {
+          const file = t.files?.[0];
+          if (!file) return true;
+          this.api.rest(`/api/v1/packages?filename=${encodeURIComponent(file.name)}`, { method: 'POST', body: file })
+            .then(r => r.json()).then(async rec => { w.current = rec; await this.loadPromotionWork(); await this.promotionDryRun(rec.id); })
+            .catch(e => this.flash(e.message, true));
+          return true;
+        }
+      }
+      return false;
+    },
+  };
+  Object.assign(P2.workLoaders, {
+    async corridor() { await this.loadCorridorWork(); },
+    async optimizer() { await this.loadOptimizerWork(); },
+    async od() { await this.loadODWork(); },
+    async templates() { await this.loadTemplatesWork(); },
+    async promotion() { await this.loadPromotionWork(); },
+  });
+  Object.assign(P2.workViews, {
+    corridor() { return this.corridorView(); },
+    optimizer() { return this.optimizerView(); },
+    od() { return this.odView(); },
+    templates() { return this.templatesView(); },
+    promotion() { return this.promotionView(); },
+    copy() { return this.copyView(); },
+    refresh() { return this.refreshView(); },
+  });
+  Object.assign(TrafficStudio.prototype, P3);
 
   const STYLE = `
   :host{--ts-muted:color-mix(in srgb,var(--content-text,#0f172a) 78%,transparent);display:block;height:100%;min-height:480px;color:var(--content-text,#0f172a);font-family:var(--widget-font-family,system-ui,sans-serif);font-size:13px;outline:none}

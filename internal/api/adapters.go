@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"regexp"
+	"sort"
 	"strings"
 
 	"traffic-studio/internal/control"
@@ -69,7 +70,7 @@ func (s *Service) listAdapters(ctx context.Context, c Caller, _ json.RawMessage)
 		}
 		out = append(out, v)
 	}
-	return map[string]any{"adapters": out, "builtins": builtinNames(), "nats": s.Adapters != nil}, nil
+	return map[string]any{"adapters": out, "builtins": builtinNames(), "descriptions": control.BuiltinDescriptions, "nats": s.Adapters != nil}, nil
 }
 
 func builtinNames() []string {
@@ -77,6 +78,10 @@ func builtinNames() []string {
 	for k := range control.Builtins {
 		out = append(out, k)
 	}
+	for k := range control.NativePrograms {
+		out = append(out, k)
+	}
+	sort.Strings(out[1:])
 	return out
 }
 
@@ -92,7 +97,7 @@ func (s *Service) createAdapter(ctx context.Context, c Caller, raw json.RawMessa
 	if !adapterID.MatchString(p.ID) {
 		return nil, errf("invalid", "Adapter ID must be 2 to 40 lowercase letters, digits or underscores, starting with a letter.")
 	}
-	if p.ID == control.FixedTime || control.Builtins[p.ID] != nil {
+	if _, native := control.NativePrograms[p.ID]; native || p.ID == control.FixedTime || control.Builtins[p.ID] != nil {
 		return nil, errf("invalid", "%s is the name of a built-in strategy.", p.ID)
 	}
 	if len(p.Name) > 120 || len(p.Description) > 1000 {

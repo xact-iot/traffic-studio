@@ -23,7 +23,8 @@ type Vehicle struct {
 	Heading float64 // compass degrees
 	Speed   float64 // m/s
 	Flags   uint8
-	Edge    int // geometry edge index, -1 when on an internal junction lane
+	Edge    int     // geometry edge index, -1 when on an internal junction lane
+	Pos     float64 // distance along the lane (m); not streamed
 }
 
 type Signal struct {

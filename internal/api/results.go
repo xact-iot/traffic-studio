@@ -177,6 +177,22 @@ func (s *Service) getResults(ctx context.Context, c Caller, raw json.RawMessage)
 	if p.Object == "heatmap" {
 		return heatmap(res, p.ID, k), nil
 	}
+	if p.Object == "corridor" {
+		for _, ct := range res.Corridors {
+			if ct.ID == p.ID {
+				return ct, nil
+			}
+		}
+		return nil, errf("not_found", "This run has no time-space data for that corridor (corridors are recorded from runs started after they were defined).")
+	}
+	if p.Object == "pcd" {
+		for a, info := range res.Approaches {
+			if res.Edges[info.Edge].ID == p.ID && a < len(res.PCD) {
+				return map[string]any{"approach": p.ID, "intersection": info.Intersection, "cycles": res.PCD[a], "totals": res.Totals.Approaches[a]}, nil
+			}
+		}
+		return nil, errf("not_found", "No signal cycles recorded for that approach.")
+	}
 	series, err := seriesOf(res, p.Object, p.ID)
 	if err != nil {
 		return nil, err
@@ -260,6 +276,8 @@ var summaryMetrics = []struct {
 	{"vkt", "Vehicle-km travelled", "km", "", func(s *model.RunSummary) float64 { return s.VKT }},
 	{"vht", "Vehicle-hours travelled", "h", "lower", func(s *model.RunSummary) float64 { return s.VHT }},
 	{"teleports", "Teleports", "", "lower", func(s *model.RunSummary) float64 { return float64(s.Teleports) }},
+	{"co2_kg", "CO2 emitted", "kg", "lower", func(s *model.RunSummary) float64 { return s.CO2Kg }},
+	{"fuel_l", "Fuel used", "l", "lower", func(s *model.RunSummary) float64 { return s.FuelL }},
 }
 
 func (s *Service) compareRuns(ctx context.Context, c Caller, raw json.RawMessage) (any, error) {

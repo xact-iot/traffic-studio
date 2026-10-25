@@ -120,6 +120,21 @@ func WriteJSONGz(path string, v any) error {
 	return os.Rename(tmp, path)
 }
 
+// ReadJSONGz reads gzip-compressed JSON into v.
+func ReadJSONGz(path string, v any) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		return err
+	}
+	defer gz.Close()
+	return json.NewDecoder(gz).Decode(v)
+}
+
 // CopyFile copies src to dst.
 func CopyFile(src, dst string) error {
 	in, err := os.Open(src)
@@ -136,4 +151,13 @@ func CopyFile(src, dst string) error {
 		return err
 	}
 	return out.Close()
+}
+
+// ReadJSON decodes a JSON file.
+func ReadJSON(path string, v any) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(raw, v)
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync"
 	"time"
+	"traffic-studio/internal/scenario"
 
 	"traffic-studio/internal/model"
 )
@@ -197,16 +198,25 @@ func (m *Manager) scheduleBatches(ctx context.Context) {
 			}
 			opt := StartOptions{Headless: true, BatchID: b.ID, Variant: it.Variant, Seed: &it.Seed}
 			if it.Variant != "" {
-				sc, err := m.Store.GetScenario(ctx, b.Tenant, b.Scope, b.ScenarioID)
-				if err == nil {
-					for _, v := range sc.Variants {
-						if v.Name == it.Variant {
+				variants := b.Variants
+				if sc, err := m.Store.GetScenario(ctx, b.Tenant, b.Scope, b.ScenarioID); err == nil {
+					if eff, _, err := scenario.Resolve(ctx, m.Store, sc); err == nil {
+						variants = append(variants, eff.Variants...)
+					}
+				}
+				for _, v := range variants {
+					if v.Name == it.Variant && opt.Control == nil && opt.Plans == nil {
+						if v.Control.Default != "" || len(v.Control.Assignments) > 0 {
 							c := v.Control
 							opt.Control = &c
 						}
+						opt.Plans = v.Plans
+						if opt.Control == nil && opt.Plans == nil {
+							opt.Control = &model.ControlSettings{}
+						}
 					}
 				}
-				if opt.Control == nil {
+				if opt.Control == nil && opt.Plans == nil {
 					it.State, it.Error = model.RunFailed, "variant "+it.Variant+" no longer exists"
 					m.Store.SaveBatch(ctx, b)
 					continue

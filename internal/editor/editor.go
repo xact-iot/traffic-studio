@@ -55,7 +55,7 @@ func (e *Editor) lock(networkID string) func() {
 	return l.Unlock
 }
 
-var versionFiles = []string{"network.net.xml", "vtypes.add.xml", "detectors.add.xml", "geometry.json.gz", "traffic-signals.csv", "traffic-signals.geojson"}
+var versionFiles = []string{"network.net.xml", "base.net.xml", "vtypes.add.xml", "detectors.add.xml", "geometry.json.gz", "traffic-signals.csv", "traffic-signals.geojson"}
 
 // Draft returns the network's draft version, creating it from the active
 // version when there is none (NET-06).
@@ -397,13 +397,42 @@ func (e *Editor) ApplyPatch(ctx context.Context, n *model.Network, add model.Net
 		return nil, "", &ErrInvalid{problems}
 	}
 	patch := MergePatch(v.Patch, add)
+	inters, logTail, err := e.regenerate(ctx, n, v, oldInters, e.baseNet(n, v), patch, step)
+	if err != nil {
+		return nil, logTail, err
+	}
+	v.Changes = append(v.Changes, describePatch(add)...)
+	if err := e.Store.SaveVersion(ctx, v, inters); err != nil {
+		return nil, "", err
+	}
+	step("validate", "done", fmt.Sprintf("%d errors, %d warnings", v.Health.Counts["error"], v.Health.Counts["warning"]))
+	return &RegenerateResult{Version: v, Diff: v.Diff}, "", nil
+}
+
+// baseNet is the unpatched network a draft's patch applies to: the
+// draft's own refreshed base (NET-07) or the original import.
+func (e *Editor) baseNet(n *model.Network, v *model.NetworkVersion) string {
+	own := filepath.Join(e.Layout.Version(n.Tenant, n.Scope, n.ID, v.Number), "base.net.xml")
+	if _, err := os.Stat(own); err == nil {
+		return own
+	}
+	return filepath.Join(e.Layout.Version(n.Tenant, n.Scope, n.ID, 1), "network.net.xml")
+}
+
+// regenerate applies patch to baseNet with netconvert, rebuilds the
+// intersections keeping edited ones whose movements are unchanged, load
+// tests the result and records health, stats and the differences from the
+// version the draft was made from. The caller saves the version.
+func (e *Editor) regenerate(ctx context.Context, n *model.Network, v *model.NetworkVersion, oldInters []model.Intersection, baseNet string, patch *model.NetworkPatch, step func(name, state, detail string)) ([]model.Intersection, string, error) {
+	if patch == nil {
+		patch = &model.NetworkPatch{}
+	}
 	dir := e.Layout.Version(n.Tenant, n.Scope, n.ID, v.Number)
 	step("convert", "running", "")
 	edg, nod, con, err := writePatchFiles(dir, patch)
 	if err != nil {
 		return nil, "", err
 	}
-	baseNet := filepath.Join(e.Layout.Version(n.Tenant, n.Scope, n.ID, 1), "network.net.xml")
 	out := filepath.Join(dir, "network.new.net.xml")
 	args := []string{"--sumo-net-file", baseNet, "--edge-files", edg, "--node-files", nod, "--connection-files", con,
 		"--output-file", out, "--tls.default-type", "static", "--no-warnings", "--no-turnarounds.except-deadend"}
@@ -484,7 +513,9 @@ func (e *Editor) ApplyPatch(ctx context.Context, n *model.Network, add model.Net
 		v.Diff = append(networkDiff(base, net), changed...)
 	}
 	v.Patch = patch
-	v.Changes = append(v.Changes, describePatch(add)...)
+	if patch.Empty() {
+		v.Patch = nil
+	}
 	v.BBox, v.Stats.Edges, v.Stats.Signals, v.Stats.Intersections = net.BBox(), len(net.NormalEdges()), len(net.TLOrder), len(inters)
 	controllable, detectors := 0, 0
 	for _, in := range inters {
@@ -494,11 +525,7 @@ func (e *Editor) ApplyPatch(ctx context.Context, n *model.Network, add model.Net
 		detectors += len(in.Detectors)
 	}
 	v.Stats.Controllable, v.Stats.Detectors = controllable, detectors
-	if err := e.Store.SaveVersion(ctx, v, inters); err != nil {
-		return nil, "", err
-	}
-	step("validate", "done", fmt.Sprintf("%d errors, %d warnings", v.Health.Counts["error"], v.Health.Counts["warning"]))
-	return &RegenerateResult{Version: v, Diff: v.Diff}, "", nil
+	return inters, "", nil
 }
 
 func boundary(net *sumonet.Network) (entries, exits map[string]bool) {

@@ -120,7 +120,13 @@ type StartOptions struct {
 	BatchID  string
 	Variant  string                 // variant name, recorded on the run
 	Control  *model.ControlSettings // overrides the scenario's control
-	Seed     *int64                 // overrides the scenario's seed
+	Plans    map[string]model.Plan  // replaces intersections' plans
+	// Fork starts from a saved state of another run (SIM-08); Incidents
+	// are added to the scenario's.
+	Fork      *model.ForkRef
+	StateFile string
+	Incidents []model.Incident
+	Seed      *int64 // overrides the scenario's seed
 	// Revision runs an exact past scenario revision (re-run); 0 = current.
 	Revision int64
 }
@@ -191,7 +197,10 @@ func (m *Manager) Start(ctx context.Context, tenant, scope, scenarioID, actor st
 	run := &model.Run{
 		Tenant: tenant, Scope: scope, NetworkID: n.ID, ScenarioID: sc.ID, ScenarioName: sc.Name, ScenarioRevision: sc.Revision,
 		VersionNumber: sc.VersionNumber, Mode: "interactive", State: model.RunStarting, Seed: sc.Sim.Seed, CreatedBy: actor,
-		BatchID: opt.BatchID, Variant: opt.Variant,
+		BatchID: opt.BatchID, Variant: opt.Variant, ForkOf: opt.Fork,
+	}
+	if len(opt.Incidents) > 0 {
+		sc.Incidents = append(append([]model.Incident(nil), sc.Incidents...), opt.Incidents...)
 	}
 	if opt.Headless {
 		run.Mode = "batch"
@@ -201,7 +210,10 @@ func (m *Manager) Start(ctx context.Context, tenant, scope, scenarioID, actor st
 		return nil, err
 	}
 	s := &Session{m: m, run: run, scenario: sc, lineage: lineage, network: n, actor: actor, cmds: make(chan command, 16), speed: opt.Speed,
-		done: make(chan struct{}), headless: opt.Headless}
+		done: make(chan struct{}), headless: opt.Headless, planOverrides: opt.Plans, stateFile: opt.StateFile}
+	if opt.Fork != nil {
+		s.stateTime = opt.Fork.SimTime
+	}
 	if err := s.prepare(ctx); err != nil {
 		release()
 		now := time.Now().UTC()
@@ -419,6 +431,7 @@ type Manifest struct {
 	Lineage          []scenario.Ref    `json:"scenario_lineage,omitempty"`
 	BatchID          string            `json:"batch_id,omitempty"`
 	Variant          string            `json:"variant,omitempty"`
+	ForkOf           *model.ForkRef    `json:"fork_of,omitempty"`
 	StartedAt        time.Time         `json:"started_at"`
 	EndedAt          *time.Time        `json:"ended_at,omitempty"`
 	CreatedBy        string            `json:"created_by"`
@@ -455,4 +468,31 @@ func jsonUnmarshal(raw json.RawMessage, v any) error {
 		return errors.New("empty")
 	}
 	return json.Unmarshal(raw, v)
+}
+
+// SaveState saves the SUMO state of a running session (SIM-08).
+func (m *Manager) SaveState(ctx context.Context, tenant, scope, runID, actor string) (model.SavedState, error) {
+	s, err := m.get(tenant, scope, runID)
+	if err != nil {
+		return model.SavedState{}, err
+	}
+	reply := make(chan stateReply, 1)
+	select {
+	case s.cmds <- command{action: "save_state", actor: actor, stateReply: reply}:
+	case <-ctx.Done():
+		return model.SavedState{}, ctx.Err()
+	case <-s.done:
+		return model.SavedState{}, ErrNotActive
+	}
+	select {
+	case r := <-reply:
+		return r.state, r.err
+	case <-ctx.Done():
+		return model.SavedState{}, ctx.Err()
+	}
+}
+
+// StatePath returns the absolute path of a run's saved state.
+func (m *Manager) StatePath(r *model.Run, st model.SavedState) string {
+	return filepath.Join(m.runDir(r), st.File)
 }

@@ -266,6 +266,7 @@ type scenarioChanges struct {
 	Routes        *[]model.RouteFlow       `json:"routes"`
 	Entries       *[]model.EntryFlow       `json:"entries"`
 	Rerouting     *float64                 `json:"rerouting_share"`
+	Emissions     *bool                    `json:"emissions"`
 	// Inherit returns sections of a derived scenario to the parent's values.
 	Inherit []string `json:"inherit"`
 }
@@ -350,6 +351,9 @@ func (s *Service) updateScenario(ctx context.Context, c Caller, raw json.RawMess
 	}
 	if ch.Rerouting != nil {
 		next.Sim.ReroutingShare, touched["sim"] = *ch.Rerouting, true
+	}
+	if ch.Emissions != nil {
+		next.Sim.Emissions, touched["sim"] = *ch.Emissions, true
 	}
 	if ch.Tags != nil {
 		if len(*ch.Tags) > 20 {
@@ -439,7 +443,7 @@ func (s *Service) checkScenarioSettings(ctx context.Context, c Caller, sc *model
 	}
 	adapters, _ := s.Store.ListAdapters(ctx, c.Tenant)
 	isController := func(name string) bool {
-		if control.Builtins[name] != nil {
+		if _, native := control.NativePrograms[name]; native || control.Builtins[name] != nil {
 			return true
 		}
 		for _, a := range adapters {
@@ -808,6 +812,9 @@ func (s *Service) regenerateDemand(ctx context.Context, c Caller, raw json.RawMe
 		Profile     *[]float64            `json:"profile"`
 		Seed        *int64                `json:"demand_seed"`
 		LoadTest    bool                  `json:"load_test"`
+		Method      *string               `json:"method"` // quick or od
+		ODCellM     *float64              `json:"od_cell_m"`
+		ODBeta      *float64              `json:"od_beta"`
 	}
 	if err := decode(raw, &p); err != nil {
 		return nil, err
@@ -847,6 +854,27 @@ func (s *Service) regenerateDemand(ctx context.Context, c Caller, raw json.RawMe
 	}
 	if p.Seed != nil {
 		next.Demand.Seed = *p.Seed
+	}
+	if p.Method != nil {
+		if *p.Method != "quick" && *p.Method != "od" {
+			return nil, errf("invalid", "Method must be quick or od.")
+		}
+		if *p.Method != next.Demand.Method {
+			next.Demand.ODFile = "" // rebuild the matrix for the new method
+		}
+		next.Demand.Method = *p.Method
+	}
+	if p.ODCellM != nil {
+		if *p.ODCellM < 100 || *p.ODCellM > 3000 {
+			return nil, errf("invalid", "Zone size must be 100 to 3000 m.")
+		}
+		next.Demand.ODCellM, next.Demand.ODFile = *p.ODCellM, ""
+	}
+	if p.ODBeta != nil {
+		if *p.ODBeta <= 0 || *p.ODBeta > 1 {
+			return nil, errf("invalid", "Gravity deterrence must be above 0 and at most 1 per minute.")
+		}
+		next.Demand.ODBeta, next.Demand.ODFile = *p.ODBeta, ""
 	}
 	if err := next.Validate(); err != nil {
 		return nil, errf("invalid", "%v", err)
@@ -935,4 +963,89 @@ func (s *Service) regenerateDemand(ctx context.Context, c Caller, raw json.RawMe
 		s.audit(bg, c, "regenerate_demand", sc.ID, job.State, job.Error)
 	}()
 	return job, nil
+}
+
+// ---- Save state and fork (SIM-08) ----
+
+func (s *Service) saveState(ctx context.Context, c Caller, raw json.RawMessage) (any, error) {
+	var p struct {
+		RunID string `json:"run_id"`
+	}
+	if err := decode(raw, &p); err != nil {
+		return nil, err
+	}
+	st, err := s.Sessions.SaveState(ctx, c.Tenant, c.Scope, p.RunID, c.UserID)
+	if err != nil {
+		return nil, err
+	}
+	s.audit(ctx, c, "save_state", p.RunID, "ok", fmt.Sprintf("at %.0f s", st.SimTime))
+	return st, nil
+}
+
+// forkRun starts a new run from a saved state, optionally with different
+// control and extra incidents, for like-for-like comparisons.
+func (s *Service) forkRun(ctx context.Context, c Caller, raw json.RawMessage) (any, error) {
+	var p struct {
+		RunID     string                 `json:"run_id"`
+		StateID   string                 `json:"state_id"`
+		Control   *model.ControlSettings `json:"control"`
+		Incidents []model.Incident       `json:"incidents"`
+		Speed     float64                `json:"speed"`
+		Headless  bool                   `json:"headless"`
+	}
+	if err := decode(raw, &p); err != nil {
+		return nil, err
+	}
+	r, err := s.Store.GetRun(ctx, c.Tenant, c.Scope, p.RunID)
+	if err != nil {
+		return nil, err
+	}
+	var st *model.SavedState
+	for i := range r.States {
+		if r.States[i].ID == p.StateID {
+			st = &r.States[i]
+		}
+	}
+	if st == nil {
+		return nil, errf("not_found", "No such saved state for this run.")
+	}
+	if err := s.checkControl(ctx, c, p.Control); err != nil {
+		return nil, err
+	}
+	for i := range p.Incidents {
+		if p.Incidents[i].ID == "" {
+			p.Incidents[i].ID = ids.New()
+		}
+		if !session.ValidIncidentType(p.Incidents[i].Type) {
+			return nil, errf("invalid", "Unknown incident type %q.", p.Incidents[i].Type)
+		}
+	}
+	seed := r.Seed
+	opt := session.StartOptions{Speed: p.Speed, Headless: p.Headless, Revision: r.ScenarioRevision, Seed: &seed, Control: p.Control,
+		Fork: &model.ForkRef{RunID: r.ID, StateID: st.ID, SimTime: st.SimTime}, StateFile: s.Sessions.StatePath(r, *st), Incidents: p.Incidents}
+	if opt.Control == nil {
+		var m session.Manifest
+		if json.Unmarshal(r.Manifest, &m) == nil && m.Scenario != nil {
+			ctl := m.Scenario.Control
+			opt.Control = &ctl
+		}
+	}
+	run, err := s.Sessions.Start(ctx, c.Tenant, c.Scope, r.ScenarioID, c.UserID, opt)
+	if err != nil {
+		return nil, err
+	}
+	s.audit(ctx, c, "fork_run", run.ID, "ok", fmt.Sprintf("from %s at %.0f s", r.ID, st.SimTime))
+	return run, nil
+}
+
+func (s *Service) getBatch(ctx context.Context, c Caller, raw json.RawMessage) (any, error) {
+	id, err := s.needID(raw)
+	if err != nil {
+		return nil, err
+	}
+	b, err := s.Store.GetBatch(ctx, c.Tenant, c.Scope, id)
+	if err != nil {
+		return nil, err
+	}
+	return s.batchView(b), nil
 }

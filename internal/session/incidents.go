@@ -155,6 +155,9 @@ func (s *Session) planIncidents() error {
 			return fmt.Errorf("incident %s: %w", inc.Name, err)
 		}
 		inc.Source = "planned"
+		if inc.DurationS > 0 && float64(s.measureS)+inc.StartS+inc.DurationS <= float64(s.beginS) {
+			continue // over before a fork's start
+		}
 		s.addIncident(inc)
 	}
 	return nil

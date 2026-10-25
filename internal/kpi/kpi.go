@@ -24,6 +24,8 @@ type Trip struct {
 	Waiting    float64
 	VType      string
 	Unfinished bool
+	// Emissions (mg) when the scenario enables SUMO's emissions device.
+	CO2, NOx, PMx, Fuel float64
 }
 
 // ReadTripinfo reads a tripinfo file leniently: a file cut short by a SUMO
@@ -53,6 +55,23 @@ func ReadTripinfo(path string) (trips []Trip, partial bool, err error) {
 			return trips, true, nil
 		}
 		s, ok := tok.(xml.StartElement)
+		if ok && s.Name.Local == "emissions" && len(trips) > 0 {
+			t := &trips[len(trips)-1]
+			for _, a := range s.Attr {
+				v, _ := strconv.ParseFloat(a.Value, 64)
+				switch a.Name.Local {
+				case "CO2_abs":
+					t.CO2 = v
+				case "NOx_abs":
+					t.NOx = v
+				case "PMx_abs":
+					t.PMx = v
+				case "fuel_abs":
+					t.Fuel = v
+				}
+			}
+			continue
+		}
 		if !ok || s.Name.Local != "tripinfo" {
 			continue
 		}
@@ -127,6 +146,10 @@ func Summarise(trips []Trip, st Statistics, measureFrom, measureTo int) model.Ru
 		if t.Depart < float64(measureFrom) || t.Depart >= float64(measureTo) {
 			continue
 		}
+		s.CO2Kg += t.CO2 / 1e6
+		s.NOxG += t.NOx / 1e3
+		s.PMxG += t.PMx / 1e3
+		s.FuelL += t.Fuel / 1e3 / 745 // petrol-equivalent litres
 		s.VKT += t.Length / 1000
 		s.VHT += t.Duration / 3600
 		s.TotalDelayH += t.TimeLoss / 3600
@@ -153,6 +176,7 @@ func Summarise(trips []Trip, st Statistics, measureFrom, measureTo int) model.Ru
 		s.P85TravelTimeS = round1(durations[int(math.Ceil(0.85*n))-1])
 	}
 	s.VKT, s.VHT, s.TotalDelayH = round1(s.VKT), round1(s.VHT), round1(s.TotalDelayH)
+	s.CO2Kg, s.NOxG, s.PMxG, s.FuelL = round1(s.CO2Kg), round1(s.NOxG), round1(s.PMxG*10)/10, round1(s.FuelL)
 	if st.Inserted > 0 && float64(st.Teleports) > 0.005*float64(st.Inserted) {
 		s.DataQualityNotes = append(s.DataQualityNotes, strconv.Itoa(st.Teleports)+" vehicles were teleported out of jams; check the network at the jam locations.")
 	}

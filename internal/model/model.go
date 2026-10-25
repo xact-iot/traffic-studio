@@ -279,6 +279,8 @@ type NetworkVersion struct {
 	Patch         *NetworkPatch     `json:"patch,omitempty"`       // cumulative, relative to version 1
 	Diff          []string          `json:"diff,omitempty"`        // differences from the base version
 	Changes       []string          `json:"changes,omitempty"`     // edits made in the draft
+	SourceFile    string            `json:"source_file,omitempty"` // OSM snapshot, relative to the network; empty = source/source.osm.xml
+	Conflicts     []string          `json:"conflicts,omitempty"`   // edits dropped by an OSM refresh (NET-07)
 	PublishedAt   *time.Time        `json:"published_at,omitempty"`
 	CreatedAt     time.Time         `json:"created_at"`
 }
@@ -466,6 +468,34 @@ type DemandSettings struct {
 	// (DEM-06), each with vehicles per hour per 15-minute interval.
 	Routes  []RouteFlow `json:"routes,omitempty"`
 	Entries []EntryFlow `json:"entries,omitempty"`
+
+	// OD demand (DEM-03, DEM-08): Method "od" generates trips from ODFile.
+	ODFile  string  `json:"od_file,omitempty"`
+	ODCellM float64 `json:"od_cell_m,omitempty"` // zone size, default 400 m
+	ODBeta  float64 `json:"od_beta,omitempty"`   // gravity deterrence per minute, default 0.08
+	// Observed counts for calibration (DEM-13) and the last calibration.
+	Counts      []Count            `json:"counts,omitempty"`
+	Calibration *CalibrationResult `json:"calibration,omitempty"`
+}
+
+// Count is an observed traffic count (DEM-13): Kind detector (detector
+// ID), edge (edge ID) or turn ("from_edge>to_edge"), over an interval.
+type Count struct {
+	Kind      string  `json:"kind"`
+	Site      string  `json:"site"`
+	StartS    int     `json:"start_s"` // seconds after midnight
+	DurationS int     `json:"duration_s"`
+	Count     float64 `json:"count"`
+}
+
+// CalibrationResult summarises fitting routes to counts (DEM-14, DEM-15).
+type CalibrationResult struct {
+	Counts      int     `json:"counts"`
+	GEHBefore   float64 `json:"geh_under5_before_pct"`
+	GEHAfter    float64 `json:"geh_under5_after_pct"`
+	VehiclesIn  int     `json:"vehicles_in"`
+	VehiclesOut int     `json:"vehicles_out"`
+	Note        string  `json:"note,omitempty"`
 }
 
 // VehicleTypeSpec is an editable vehicle type (DEM-09).
@@ -509,6 +539,8 @@ type SimSettings struct {
 	// ReroutingShare is the share of vehicles that reroute around
 	// congestion (DEM-12, SUMO rerouting device).
 	ReroutingShare float64 `json:"rerouting_share,omitempty"`
+	// Emissions enables SUMO's emission model (KPI-06, HBEFA defaults).
+	Emissions bool `json:"emissions,omitempty"`
 }
 
 func (s SimSettings) Validate() error {
@@ -576,6 +608,9 @@ type Adapter struct {
 type Variant struct {
 	Name    string          `json:"name"`
 	Control ControlSettings `json:"control"`
+	// Plans replaces intersections' timing plans for this variant
+	// (optimizer sweeps, UI-20): intersection ID -> plan, used all day.
+	Plans map[string]Plan `json:"plans,omitempty"`
 }
 
 // Scenario sections a derived scenario can override.
@@ -770,24 +805,29 @@ func RunActive(state string) bool {
 }
 
 type RunSummary struct {
-	MeasureFromS     int      `json:"measure_from_s"`
-	MeasureToS       int      `json:"measure_to_s"`
-	Loaded           int      `json:"loaded"`
-	Inserted         int      `json:"inserted"`
-	Arrived          int      `json:"arrived"`
-	Running          int      `json:"running_at_end"`
-	Waiting          int      `json:"waiting_to_insert_at_end"`
-	Teleports        int      `json:"teleports"`
-	Collisions       int      `json:"collisions"`
-	Trips            int      `json:"trips_measured"`
-	MeanTravelTimeS  float64  `json:"mean_travel_time_s"`
-	MeanDelayS       float64  `json:"mean_delay_s"`
-	MeanWaitingS     float64  `json:"mean_waiting_s"`
-	MeanSpeedKMH     float64  `json:"mean_speed_kmh"`
-	VKT              float64  `json:"vehicle_km"`
-	VHT              float64  `json:"vehicle_hours"`
-	TotalDelayH      float64  `json:"total_delay_hours"`
-	P85TravelTimeS   float64  `json:"p85_travel_time_s"`
+	MeasureFromS    int     `json:"measure_from_s"`
+	MeasureToS      int     `json:"measure_to_s"`
+	Loaded          int     `json:"loaded"`
+	Inserted        int     `json:"inserted"`
+	Arrived         int     `json:"arrived"`
+	Running         int     `json:"running_at_end"`
+	Waiting         int     `json:"waiting_to_insert_at_end"`
+	Teleports       int     `json:"teleports"`
+	Collisions      int     `json:"collisions"`
+	Trips           int     `json:"trips_measured"`
+	MeanTravelTimeS float64 `json:"mean_travel_time_s"`
+	MeanDelayS      float64 `json:"mean_delay_s"`
+	MeanWaitingS    float64 `json:"mean_waiting_s"`
+	MeanSpeedKMH    float64 `json:"mean_speed_kmh"`
+	VKT             float64 `json:"vehicle_km"`
+	VHT             float64 `json:"vehicle_hours"`
+	TotalDelayH     float64 `json:"total_delay_hours"`
+	P85TravelTimeS  float64 `json:"p85_travel_time_s"`
+	// Emissions over the measured trips (KPI-06), when enabled.
+	CO2Kg            float64  `json:"co2_kg,omitempty"`
+	NOxG             float64  `json:"nox_g,omitempty"`
+	PMxG             float64  `json:"pmx_g,omitempty"`
+	FuelL            float64  `json:"fuel_l,omitempty"`
 	SimulatedS       float64  `json:"simulated_s"`
 	WallS            float64  `json:"wall_s"`
 	MeanRealTime     float64  `json:"mean_real_time_factor"`
@@ -806,30 +846,49 @@ type RunEvent struct {
 
 // Run is one execution of a scenario (§3.1).
 type Run struct {
-	ID               string          `json:"id"`
-	Tenant           string          `json:"-"`
-	Scope            string          `json:"-"`
-	NetworkID        string          `json:"network_id"`
-	ScenarioID       string          `json:"scenario_id"`
-	ScenarioName     string          `json:"scenario_name"`
-	ScenarioRevision int64           `json:"scenario_revision"`
-	VersionNumber    int             `json:"version_number"`
-	Mode             string          `json:"mode"`
-	State            string          `json:"state"`
-	Seed             int64           `json:"seed"`
-	PID              int             `json:"-"`
-	Pinned           bool            `json:"pinned"`              // kept beyond the retention period (RES-08); stored in its own column
-	Incidents        []Incident      `json:"incidents,omitempty"` // ad-hoc, added during the run
-	BatchID          string          `json:"batch_id,omitempty"`
-	Variant          string          `json:"variant,omitempty"`
-	OnDraft          bool            `json:"on_draft,omitempty"` // ran against an unpublished network version (NET-06)
-	Manifest         json.RawMessage `json:"manifest,omitempty"`
-	Summary          *RunSummary     `json:"summary,omitempty"`
-	Error            string          `json:"error,omitempty"`
-	CreatedBy        string          `json:"created_by"`
-	CreatedAt        time.Time       `json:"created_at"`
-	StartedAt        *time.Time      `json:"started_at,omitempty"`
-	EndedAt          *time.Time      `json:"ended_at,omitempty"`
+	ID               string     `json:"id"`
+	Tenant           string     `json:"-"`
+	Scope            string     `json:"-"`
+	NetworkID        string     `json:"network_id"`
+	ScenarioID       string     `json:"scenario_id"`
+	ScenarioName     string     `json:"scenario_name"`
+	ScenarioRevision int64      `json:"scenario_revision"`
+	VersionNumber    int        `json:"version_number"`
+	Mode             string     `json:"mode"`
+	State            string     `json:"state"`
+	Seed             int64      `json:"seed"`
+	PID              int        `json:"-"`
+	Pinned           bool       `json:"pinned"`              // kept beyond the retention period (RES-08); stored in its own column
+	Incidents        []Incident `json:"incidents,omitempty"` // ad-hoc, added during the run
+	BatchID          string     `json:"batch_id,omitempty"`
+	Variant          string     `json:"variant,omitempty"`
+	OnDraft          bool       `json:"on_draft,omitempty"` // ran against an unpublished network version (NET-06)
+	// States saved during the run (SIM-08), and the state a fork began from.
+	States    []SavedState    `json:"states,omitempty"`
+	ForkOf    *ForkRef        `json:"fork_of,omitempty"`
+	Manifest  json.RawMessage `json:"manifest,omitempty"`
+	Summary   *RunSummary     `json:"summary,omitempty"`
+	Error     string          `json:"error,omitempty"`
+	CreatedBy string          `json:"created_by"`
+	CreatedAt time.Time       `json:"created_at"`
+	StartedAt *time.Time      `json:"started_at,omitempty"`
+	EndedAt   *time.Time      `json:"ended_at,omitempty"`
+}
+
+// SavedState is a SUMO simulation state saved during a run.
+type SavedState struct {
+	ID      string    `json:"id"`
+	SimTime float64   `json:"sim_time"`
+	File    string    `json:"file"` // relative to the run directory
+	SavedAt time.Time `json:"saved_at"`
+	SavedBy string    `json:"saved_by"`
+}
+
+// ForkRef identifies the run and state a fork started from.
+type ForkRef struct {
+	RunID   string  `json:"run_id"`
+	StateID string  `json:"state_id"`
+	SimTime float64 `json:"sim_time"`
 }
 
 // Batch is a queue of headless runs (SIM-06): a scenario over several seeds
@@ -846,6 +905,17 @@ type Batch struct {
 	CreatedBy  string      `json:"created_by"`
 	CreatedAt  time.Time   `json:"created_at"`
 	EndedAt    *time.Time  `json:"ended_at,omitempty"`
+	// Variants defined by the batch itself (optimizer sweeps); they take
+	// precedence over the scenario's variants of the same name.
+	Variants  []Variant      `json:"variants,omitempty"`
+	Optimizer *OptimizerSpec `json:"optimizer,omitempty"`
+}
+
+// OptimizerSpec describes a parameter sweep (UI-20).
+type OptimizerSpec struct {
+	Measure       string            `json:"measure"`
+	Intersections []string          `json:"intersections"`
+	Params        map[string]string `json:"params"` // variant -> readable parameters
 }
 
 type BatchItem struct {
@@ -893,7 +963,100 @@ type Job struct {
 	Steps      []JobStep `json:"steps"`
 	Error      string    `json:"error,omitempty"`
 	LogExcerpt string    `json:"log_excerpt,omitempty"`
+	Result     any       `json:"result,omitempty"`
 	CreatedBy  string    `json:"created_by"`
 	CreatedAt  time.Time `json:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
+}
+
+// Count is the number of edits in the patch.
+func (p *NetworkPatch) Count() int {
+	if p == nil {
+		return 0
+	}
+	return len(p.Edges) + len(p.Junctions) + len(p.Connections)
+}
+
+// IncidentTemplate is a reusable incident in the tenant-wide library
+// (INC-05). Its incident has no location: applying it places it on edges,
+// lanes, an intersection or a detector.
+type IncidentTemplate struct {
+	ID          string    `json:"id"`
+	Tenant      string    `json:"-"`
+	Scope       string    `json:"-"`
+	Name        string    `json:"name"`
+	Description string    `json:"description,omitempty"`
+	Category    string    `json:"category,omitempty"`
+	Incident    Incident  `json:"incident"`
+	Builtin     bool      `json:"builtin,omitempty"`
+	Revision    int64     `json:"revision"`
+	CreatedBy   string    `json:"created_by,omitempty"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+// Placement is what a template needs to be applied: "edges", "lanes",
+// "intersection" or "detector".
+func (t IncidentTemplate) Placement() string {
+	switch t.Incident.Type {
+	case IncLaneClosure, IncAccident, IncStalled:
+		return "lanes"
+	case IncSignalFailure, IncCommsFailure:
+		return "intersection"
+	case IncDetectorFault:
+		return "detector"
+	case IncWeather:
+		return "none"
+	}
+	return "edges"
+}
+
+// BuiltinIncidentTemplates are always in the library.
+var BuiltinIncidentTemplates = []IncidentTemplate{
+	{ID: "builtin-crash-lane", Name: "Crash blocking one lane (45 min)", Category: "Crashes", Incident: Incident{Type: IncAccident, DurationS: 2700}},
+	{ID: "builtin-breakdown", Name: "Broken-down vehicle (20 min)", Category: "Crashes", Incident: Incident{Type: IncStalled, DurationS: 1200}},
+	{ID: "builtin-road-closed", Name: "Road closed (2 h)", Category: "Works", Incident: Incident{Type: IncRoadClosure, DurationS: 7200}},
+	{ID: "builtin-roadworks", Name: "Road works, 40 km/h (all day)", Category: "Works", Incident: Incident{Type: IncSpeedLimit, SpeedMS: 11.11}},
+	{ID: "builtin-signal-dark", Name: "Signal dark (power failure, 1 h)", Category: "Signals", Incident: Incident{Type: IncSignalFailure, Mode: "dark", DurationS: 3600}},
+	{ID: "builtin-comms-loss", Name: "Communications lost (15 min)", Category: "Signals", Incident: Incident{Type: IncCommsFailure, DurationS: 900}},
+	{ID: "builtin-signal-flash", Name: "Signal flashing (30 min)", Category: "Signals", Incident: Incident{Type: IncSignalFailure, Mode: "flashing", DurationS: 1800}},
+	{ID: "builtin-detector-stuck", Name: "Detector stuck on", Category: "Detectors", Incident: Incident{Type: IncDetectorFault, Mode: "stuck_on"}},
+	{ID: "builtin-heavy-rain", Name: "Heavy rain (speeds −20%, headways +30%)", Category: "Weather", Incident: Incident{Type: IncWeather, Value: 0.8, HeadwayFactor: 1.3, DurationS: 3600}},
+}
+
+// Promotion records an exported or imported promotion package (PRM-01..09).
+type Promotion struct {
+	ID           string          `json:"id"`
+	Tenant       string          `json:"-"`
+	Scope        string          `json:"-"`
+	Direction    string          `json:"direction"` // export or import
+	State        string          `json:"state"`     // exported, uploaded, applied, rolled_back, failed
+	Checksum     string          `json:"checksum"`
+	Installation string          `json:"installation"` // the exporting installation
+	Filename     string          `json:"filename"`
+	File         string          `json:"file,omitempty"` // package path on this installation; not shown to users
+	Bytes        int64           `json:"bytes"`
+	Manifest     json.RawMessage `json:"manifest,omitempty"`
+	Report       json.RawMessage `json:"report,omitempty"` // last dry run
+	Applied      []AppliedObject `json:"applied,omitempty"`
+	Error        string          `json:"error,omitempty"`
+	CreatedBy    string          `json:"created_by"`
+	CreatedAt    time.Time       `json:"created_at"`
+	AppliedBy    string          `json:"applied_by,omitempty"`
+	AppliedAt    *time.Time      `json:"applied_at,omitempty"`
+	RolledBackBy string          `json:"rolled_back_by,omitempty"`
+	RolledBackAt *time.Time      `json:"rolled_back_at,omitempty"`
+}
+
+// AppliedObject is what applying a package did to one object, with what
+// is needed to roll it back (PRM-07).
+type AppliedObject struct {
+	Kind       string          `json:"kind"`
+	ID         string          `json:"id"`
+	Name       string          `json:"name"`
+	Status     string          `json:"status"` // new, changed, unchanged
+	Before     json.RawMessage `json:"before,omitempty"`
+	AfterHash  string          `json:"after_hash,omitempty"`
+	Version    int             `json:"version,omitempty"`     // network version created or used
+	PrevActive int             `json:"prev_active,omitempty"` // network: active version before
+	Files      []string        `json:"files,omitempty"`       // files written, relative to the network
 }

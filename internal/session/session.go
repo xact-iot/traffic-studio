@@ -20,6 +20,8 @@ import (
 	"traffic-studio/internal/control"
 	"traffic-studio/internal/demand"
 	"traffic-studio/internal/field"
+	"traffic-studio/internal/files"
+	"traffic-studio/internal/ids"
 	"traffic-studio/internal/kpi"
 	"traffic-studio/internal/live"
 	"traffic-studio/internal/model"
@@ -46,6 +48,13 @@ type command struct {
 	incAction string
 	incident  model.Incident
 	incReply  chan incidentReply
+
+	stateReply chan stateReply
+}
+
+type stateReply struct {
+	state model.SavedState
+	err   error
 }
 
 type incidentReply struct {
@@ -80,11 +89,15 @@ type Session struct {
 	run      *model.Run
 	scenario *model.Scenario
 	lineage  []scenario.Ref
-	network  *model.Network
-	headless bool
-	version  *model.NetworkVersion
-	inters   []model.Intersection
-	actor    string
+	// planOverrides replaces intersections' plans (optimizer variants).
+	planOverrides map[string]model.Plan
+	stateFile     string  // fork: SUMO state to load
+	stateTime     float64 // fork: its simulation time
+	network       *model.Network
+	headless      bool
+	version       *model.NetworkVersion
+	inters        []model.Intersection
+	actor         string
 
 	net      *sumonet.Network
 	edgeIdx  map[string]int
@@ -202,6 +215,11 @@ func (s *Session) prepare(ctx context.Context) error {
 	if s.inters, err = m.Store.ListIntersections(ctx, v.ID); err != nil {
 		return err
 	}
+	for i := range s.inters {
+		if p, ok := s.planOverrides[s.inters[i].ID]; ok {
+			s.inters[i].Plans, s.inters[i].Schedule = []model.Plan{p}, nil
+		}
+	}
 	verDir := m.Layout.Version(n.Tenant, n.Scope, n.ID, v.Number)
 	netPath := filepath.Join(verDir, "network.net.xml")
 	if s.net, err = sumonet.ReadFile(netPath); err != nil {
@@ -219,6 +237,13 @@ func (s *Session) prepare(ctx context.Context) error {
 	if s.beginS, s.measureS, err = sc.StartSeconds(); err != nil {
 		return err
 	}
+	if s.stateFile != "" {
+		// A fork continues from the saved moment and measures from there:
+		// trips that finished before it are not in its outputs, so forks
+		// are compared with forks from the same state.
+		s.beginS = int(math.Floor(s.stateTime))
+		s.measureS = max(s.measureS, s.beginS)
+	}
 	s.endS = s.measureS + sc.DurationS
 	s.stepLen = sc.Sim.StepLengthS
 
@@ -234,6 +259,15 @@ func (s *Session) prepare(ctx context.Context) error {
 		return err
 	}
 	additional := []string{typesPath, filepath.Join(verDir, "detectors.add.xml")}
+	// SUMO's own actuated or delay-based logic for intersections assigned
+	// to it (CTL-03 baseline).
+	if progs := s.nativePrograms(); len(progs) > 0 {
+		path := filepath.Join(s.dir, "native-tls.add.xml")
+		if err := writeNativePrograms(path, s.inters, progs); err != nil {
+			return err
+		}
+		additional = append(additional, path)
+	}
 	routeFiles := routes
 	if len(sc.Demand.Routes)+len(sc.Demand.Entries) > 0 {
 		exits, weights := exitEdges(s.net)
@@ -266,6 +300,9 @@ func (s *Session) prepare(ctx context.Context) error {
         <device.rerouting.probability value="%g"/>
         <device.rerouting.period value="60"/>
     </routing>
+    <emissions>
+        <device.emissions.probability value="%d"/>
+    </emissions>
     <random_number>
         <seed value="%d"/>
     </random_number>
@@ -274,6 +311,7 @@ func (s *Session) prepare(ctx context.Context) error {
         <tripinfo-output.write-unfinished value="true"/>
         <statistic-output value="outputs/statistics.xml"/>
         <summary-output value="outputs/summary.xml.gz"/>
+        <save-state.rng value="true"/>
     </output>
     <report>
         <no-step-log value="true"/>
@@ -281,7 +319,7 @@ func (s *Session) prepare(ctx context.Context) error {
     </report>
 </configuration>
 `, s.run.ID, sc.ID, sc.Revision, xmlAttr(netPath), xmlAttr(routeFiles), xmlAttr(strings.Join(additional, ",")),
-		s.beginS, s.endS, s.stepLen, sc.Sim.TeleportS, runScale(sc.Demand.RunScale), sc.Sim.ReroutingShare, sc.Sim.Seed)
+		s.beginS, s.endS, s.stepLen, sc.Sim.TeleportS, runScale(sc.Demand.RunScale), sc.Sim.ReroutingShare, boolInt(sc.Sim.Emissions), sc.Sim.Seed)
 	if err := os.WriteFile(filepath.Join(s.dir, "run.sumocfg"), []byte(cfg), 0o644); err != nil {
 		return err
 	}
@@ -301,7 +339,15 @@ func (s *Session) prepare(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	s.proc, err = m.Tools.Start("sumo", []string{"-c", "run.sumocfg", "--remote-port", fmt.Sprint(port), "--num-clients", "1"}, s.dir, filepath.Join(s.dir, "sumo.log"))
+	args := []string{"-c", "run.sumocfg", "--remote-port", fmt.Sprint(port), "--num-clients", "1"}
+	if s.stateFile != "" {
+		local := filepath.Join(s.dir, "fork-state.xml.gz")
+		if err := files.CopyFile(s.stateFile, local); err != nil {
+			return fmt.Errorf("saved state: %w", err)
+		}
+		args = append(args, "--load-state", local)
+	}
+	s.proc, err = m.Tools.Start("sumo", args, s.dir, filepath.Join(s.dir, "sumo.log"))
 	if err != nil {
 		return fmt.Errorf("start SUMO: %w", err)
 	}
@@ -366,7 +412,7 @@ func (s *Session) prepare(ctx context.Context) error {
 		RunID: s.run.ID, NetworkID: n.ID, NetworkName: n.Name, VersionNumber: v.Number, VersionFiles: v.Files,
 		ScenarioID: sc.ID, ScenarioRevision: sc.Revision, Scenario: sc, DemandFiles: map[string]string{},
 		Seed: sc.Sim.Seed, SUMOVersion: m.Tools.Version(), ServiceVersion: m.Version, Control: map[string]string{},
-		StartedAt: time.Now().UTC(), CreatedBy: s.actor, Lineage: s.lineage, BatchID: s.run.BatchID, Variant: s.run.Variant,
+		StartedAt: time.Now().UTC(), CreatedBy: s.actor, Lineage: s.lineage, BatchID: s.run.BatchID, Variant: s.run.Variant, ForkOf: s.run.ForkOf,
 	}
 	if sum, _, err := osm.Hash(routes); err == nil {
 		manifest.DemandFiles[sc.Demand.RoutesFile] = sum
@@ -432,7 +478,7 @@ func (s *Session) subscribe() error {
 	}
 	radius := math.Hypot(b[2]-b[0], b[3]-b[1]) + bestD + 500
 	if _, err := c.SubscribeContext(traci.DomJunction, best, traci.DomVehicle, radius,
-		[]byte{traci.VarPosition, traci.VarAngle, traci.VarSpeed, traci.VarType, traci.VarRoadID, traci.VarSignals}); err != nil {
+		[]byte{traci.VarPosition, traci.VarAngle, traci.VarSpeed, traci.VarType, traci.VarRoadID, traci.VarSignals, traci.VarLanePosition}); err != nil {
 		return err
 	}
 	s.detByID = map[string]*detector{}
@@ -466,8 +512,14 @@ func (s *Session) createControllers() error {
 	}
 	cal := signal.NewCalendar(model.Profiles[s.network.Region].Holidays)
 	var initial []traci.SetCommand
+	progs := s.nativePrograms()
 	for i := range s.inters {
 		in := &s.inters[i]
+		if typ, ok := progs[in.ID]; ok {
+			s.native[in.TLID] = "SUMO " + typ + " logic"
+			initial = append(initial, traci.SetString(traci.DomTrafficLight, traci.TLProgram, in.TLID, "ts_"+typ))
+			continue
+		}
 		if !in.Controllable {
 			s.native[in.TLID] = in.ConversionError
 			continue
@@ -668,6 +720,10 @@ func (s *Session) handle(c command, wallRef *time.Time, simRef *float64) bool {
 		c.incReply <- incidentReply{inc, err}
 		s.publishFrame(true)
 		return false
+	case "save_state":
+		st, err := s.saveState(c.actor)
+		c.stateReply <- stateReply{st, err}
+		return false
 	case "signal":
 		r := s.signalCommand(c)
 		c.sigReply <- r
@@ -815,6 +871,9 @@ func (s *Session) vehicle(o traci.ContextObject) live.Vehicle {
 	if v.Speed < 0.1 {
 		v.Flags |= live.FlagStopped
 	}
+	if len(o.Vars) > 6 && o.Vars[6].OK {
+		v.Pos = o.Vars[6].Value.Double
+	}
 	if strings.HasPrefix(o.ID, "emergency_") {
 		v.Flags |= live.FlagEmergency
 	}
@@ -939,6 +998,7 @@ func (s *Session) newMeasures() {
 		}
 		cfg.Detectors = append(cfg.Detectors, kpi.DetectorInfo{ID: d.ID, Intersection: d.interID, Purpose: d.Purpose, DistanceM: math.Round(dist)})
 	}
+	cfg.Corridors = s.corridorInfos(cfg.Approaches)
 	s.measures = kpi.NewCollector(cfg)
 	s.states = map[string]string{}
 	s.detSamp = make([]kpi.DetectorSample, len(s.detectors))
@@ -959,6 +1019,75 @@ func (s *Session) collect() {
 	s.measures.Step(s.simTime, s.stepLen, s.vehicles, s.states, s.detSamp)
 }
 
+// corridorInfos maps the network's corridors to edges, distances and the
+// approaches their vehicles use at each intersection.
+func (s *Session) corridorInfos(apps []kpi.ApproachInfo) []kpi.CorridorInfo {
+	var out []kpi.CorridorInfo
+	normal := s.net.NormalEdges()
+	for _, c := range s.network.Corridors {
+		ci := kpi.CorridorInfo{ID: c.ID, Name: c.Name}
+		pos := map[string]float64{}
+		ok := true
+		for _, id := range c.Edges {
+			e := s.net.Edges[id]
+			i, found := s.edgeIdx[id]
+			if e == nil || !found {
+				ok = false // the corridor no longer matches this version
+				break
+			}
+			ci.Edges = append(ci.Edges, i)
+			ci.Offsets = append(ci.Offsets, ci.LengthM)
+			ci.LengthM += e.Length()
+			pos[id] = ci.LengthM // distance at the end of the edge
+		}
+		if !ok || len(ci.Edges) == 0 {
+			continue
+		}
+		for _, iid := range c.Intersections {
+			app, at := -1, -1.0
+			for ai, a := range apps {
+				if a.Intersection != iid {
+					continue
+				}
+				if d, on := pos[normal[a.Edge].ID]; on && (at < 0 || d < at) {
+					app, at = ai, d
+				}
+			}
+			if app < 0 && len(ci.IntersectionM) == 0 {
+				// The corridor starts here: its vehicles arrive on the
+				// approach whose straight movement leads onto the first road.
+				for _, in := range s.inters {
+					if in.ID != iid {
+						continue
+					}
+					from := ""
+					for _, l := range in.Links {
+						if l.ToEdge == c.Edges[0] && (from == "" || l.Dir == "s") {
+							from = l.FromEdge
+						}
+					}
+					for ai, a := range apps {
+						if a.Intersection == iid && normal[a.Edge].ID == from {
+							app = ai
+						}
+					}
+				}
+			}
+			if at < 0 {
+				at = 0
+				if len(ci.IntersectionM) > 0 {
+					at = ci.IntersectionM[len(ci.IntersectionM)-1]
+				}
+			}
+			ci.Intersections = append(ci.Intersections, iid)
+			ci.IntersectionM = append(ci.IntersectionM, at)
+			ci.Approaches = append(ci.Approaches, app)
+		}
+		out = append(out, ci)
+	}
+	return out
+}
+
 func writeResults(path string, res *kpi.Results) error {
 	f, err := os.Create(path)
 	if err != nil {
@@ -974,6 +1103,26 @@ func writeResults(path string, res *kpi.Results) error {
 		return err
 	}
 	return f.Close()
+}
+
+// saveState writes SUMO's state so the run can be forked from here.
+func (s *Session) saveState(actor string) (model.SavedState, error) {
+	if len(s.run.States) >= 20 {
+		return model.SavedState{}, errors.New("a run keeps at most 20 saved states")
+	}
+	dir := filepath.Join(s.dir, "states")
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return model.SavedState{}, err
+	}
+	st := model.SavedState{ID: ids.New(), SimTime: s.simTime, SavedAt: time.Now().UTC(), SavedBy: actor}
+	st.File = filepath.Join("states", fmt.Sprintf("state-%d.xml.gz", int(s.simTime)))
+	if err := s.conn.SaveState(filepath.Join(s.dir, st.File)); err != nil {
+		return st, err
+	}
+	s.run.States = append(s.run.States, st)
+	s.setState(s.run.State)
+	s.event("state_saved", "Saved the simulation state at "+clock(s.simTime)+" for forking", actor)
+	return st, nil
 }
 
 // detectorReadings reports detectors in the field interface's terms.
@@ -1222,6 +1371,48 @@ func (s *Session) rtdbDevices(intervalS float64, final bool) []rtdbDevice {
 			"kpi":    {"queue_veh": queue[in.TLID], "flow_vph": math.Round(flow[in.TLID])},
 		}})
 	}
+	// Corridors (XI-06): route geometry for the Area Map and live travel
+	// time from the vehicles now on the corridor's roads.
+	if len(s.network.Corridors) > 0 {
+		speed := map[int][2]float64{}
+		for _, v := range s.vehicles {
+			if v.Edge >= 0 {
+				a := speed[v.Edge]
+				speed[v.Edge] = [2]float64{a[0] + v.Speed, a[1] + 1}
+			}
+		}
+		for _, c := range s.network.Corridors {
+			var coords [][2]float64
+			tt, ff, length := 0.0, 0.0, 0.0
+			for _, id := range c.Edges {
+				e := s.net.Edges[id]
+				if e == nil {
+					continue
+				}
+				for _, pt := range e.CenterShape() {
+					ll := s.net.LonLat(pt)
+					coords = append(coords, [2]float64{round6(ll.Lon), round6(ll.Lat)})
+				}
+				vmax := math.Max(e.Speed(), 1)
+				v := vmax
+				if a, ok := speed[s.edgeIdx[id]]; ok && a[1] > 0 {
+					v = math.Max(a[0]/a[1], 1)
+				}
+				tt += e.Length() / math.Min(v, vmax)
+				ff += e.Length() / vmax
+				length += e.Length()
+			}
+			color := c.Color
+			if color == "" {
+				color = "#7c3aed"
+			}
+			route, _ := json.Marshal(coords)
+			out = append(out, rtdbDevice{path: base + ".CORRIDORS", name: ids.DeviceName(c.Name), groups: map[string]map[string]any{
+				"route": {"coordinates": string(route), "name": c.Name, "color": color, "width": 5},
+				"data":  {"travel_time_s": math.Round(tt), "free_flow_s": math.Round(ff), "tti": round2(tt / math.Max(ff, 1)), "speed_kmh": round2(length / math.Max(tt, 1) * 3.6), "source": "simulation"},
+			}})
+		}
+	}
 	// Incidents (Appendix C): short-lived devices, removed when cleared.
 	for _, a := range s.incidents {
 		name := "INC_" + strings.ToUpper(strings.ReplaceAll(a.ID, "-", ""))[:12]
@@ -1336,6 +1527,51 @@ func exitEdges(net *sumonet.Network) ([]string, []float64) {
 		}
 	}
 	return ids, w
+}
+
+// nativePrograms maps intersection IDs to the SUMO program type
+// (actuated, delay_based) for intersections assigned to SUMO's own logic.
+func (s *Session) nativePrograms() map[string]string {
+	out := map[string]string{}
+	for _, in := range s.inters {
+		if typ, ok := control.NativePrograms[s.scenario.Control.ControllerFor(in.ID)]; ok && len(in.Original.Phases) > 0 {
+			out[in.ID] = typ
+		}
+	}
+	return out
+}
+
+// writeNativePrograms writes SUMO programs derived from each intersection's
+// original program: green phases get minimum and maximum durations, so
+// SUMO's actuated or delay-based logic can extend or cut them.
+func writeNativePrograms(path string, inters []model.Intersection, progs map[string]string) error {
+	var b strings.Builder
+	b.WriteString("<additional>\n")
+	for _, in := range inters {
+		typ, ok := progs[in.ID]
+		if !ok {
+			continue
+		}
+		fmt.Fprintf(&b, `    <tlLogic id="%s" type="%s" programID="ts_%s" offset="%g">`+"\n", xmlAttr(in.TLID), typ, typ, in.Original.OffsetS)
+		for _, ph := range in.Original.Phases {
+			green := strings.ContainsAny(ph.State, "Gg") && !strings.ContainsAny(ph.State, "yY")
+			if green {
+				fmt.Fprintf(&b, `        <phase duration="%g" state="%s" minDur="%g" maxDur="%g"/>`+"\n", ph.DurationS, ph.State, math.Min(ph.DurationS, 5), math.Max(ph.DurationS*2, 30))
+			} else {
+				fmt.Fprintf(&b, `        <phase duration="%g" state="%s"/>`+"\n", ph.DurationS, ph.State)
+			}
+		}
+		b.WriteString("    </tlLogic>\n")
+	}
+	b.WriteString("</additional>\n")
+	return os.WriteFile(path, []byte(b.String()), 0o644)
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 func runScale(v float64) float64 {

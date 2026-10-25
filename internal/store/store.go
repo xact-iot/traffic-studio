@@ -33,8 +33,17 @@ var ErrInUse = errors.New("in use")
 var ErrConflict = errors.New("revision conflict")
 
 type Store struct {
-	db       *sql.DB
+	db       dbtx    // the database, or the transaction of a WithTx store
+	root     *sql.DB // the database
+	tx       *sql.Tx // set inside WithTx
 	postgres bool
+}
+
+// dbtx is what *sql.DB and *sql.Tx have in common.
+type dbtx interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
 // Open connects and applies migrations.
@@ -65,7 +74,7 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.db = db
+	s.db, s.root = db, db
 	if err := db.PingContext(ctx); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("database unavailable: %w", err)
@@ -77,10 +86,10 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 	return s, nil
 }
 
-func (s *Store) Close() error { return s.db.Close() }
+func (s *Store) Close() error { return s.root.Close() }
 
 // Ping checks database reachability for /ready.
-func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
+func (s *Store) Ping(ctx context.Context) error { return s.root.PingContext(ctx) }
 
 // q rewrites ? placeholders to $n for PostgreSQL.
 func (s *Store) q(query string) string {
@@ -155,6 +164,12 @@ var migrations = []string{
 	`INSERT INTO intersections2(id, version_id, tl_id, name, data) SELECT id, version_id, tl_id, name, data FROM intersections`,
 	`DROP TABLE intersections`,
 	`ALTER TABLE intersections2 RENAME TO intersections`,
+	`CREATE TABLE IF NOT EXISTS incident_templates(
+		tenant TEXT NOT NULL, scope TEXT NOT NULL, id TEXT NOT NULL, revision BIGINT NOT NULL, data TEXT NOT NULL,
+		updated_at TEXT NOT NULL, PRIMARY KEY(tenant, scope, id))`,
+	`CREATE TABLE IF NOT EXISTS promotions(
+		id TEXT PRIMARY KEY, tenant TEXT NOT NULL, scope TEXT NOT NULL, state TEXT NOT NULL, data TEXT NOT NULL,
+		created_at TEXT NOT NULL)`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {
@@ -169,7 +184,7 @@ func (s *Store) migrate(ctx context.Context) error {
 		return fmt.Errorf("database schema version %d is newer than this release (%d); upgrade the service", current, len(migrations))
 	}
 	for i := current; i < len(migrations); i++ {
-		tx, err := s.db.BeginTx(ctx, nil)
+		tx, err := s.root.BeginTx(ctx, nil)
 		if err != nil {
 			return err
 		}
@@ -200,13 +215,34 @@ func encode(v any) (string, error) {
 	return string(b), err
 }
 
-// Tx runs fn in a transaction.
+// Tx runs fn in a transaction; inside WithTx it joins the outer one.
 func (s *Store) Tx(ctx context.Context, fn func(*sql.Tx) error) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	if s.tx != nil {
+		return fn(s.tx)
+	}
+	tx, err := s.root.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	if err := fn(tx); err != nil {
+		tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
+// WithTx runs fn with a store whose every method works in one
+// transaction, committed only when fn succeeds (PRM-06).
+func (s *Store) WithTx(ctx context.Context, fn func(*Store) error) error {
+	if s.tx != nil {
+		return fn(s)
+	}
+	tx, err := s.root.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	inner := &Store{db: tx, root: s.root, tx: tx, postgres: s.postgres}
+	if err := fn(inner); err != nil {
 		tx.Rollback()
 		return err
 	}

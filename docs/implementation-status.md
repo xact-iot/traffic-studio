@@ -35,7 +35,7 @@ All testing so far used the development harness (`dev/run-dev.sh`) and Go integr
 | IMP-02 | Done | |
 | IMP-03 | Done | `.osm` and `.osm.xml`, optionally gzip, with the size limit applied after decompression |
 | IMP-05, IMP-06 | Done | Retries across endpoints, user agent, provenance with SHA-256 |
-| IMP-07 | Partial | The snapshot is kept, but there is no re-import or refresh action yet (refresh is NET-07, P3) |
+| IMP-07 | Done | The snapshot is kept, and File ▸ Refresh from OpenStreetMap re-imports it into a draft (NET-07) |
 | IMP-08, IMP-09 | Done | Profile `default-v1`; driving side detected from coarse country boxes, with user override |
 | IMP-10 | Done differently | Land use is read from the OSM file directly in Go instead of with `polyconvert` |
 | IMP-11 – IMP-13 | Done | |
@@ -82,7 +82,7 @@ Status of the Phase 2 (engineering workflow) requirements, as of 2026-10-25. Sam
 | SIG-02, SIG-03 | Done | The virtual controller enforces minimum and maximum green, intergreens and permitted moves for every command. The supervisor adds unknown-site and stage checks, capability checks, rate limiting and an audit log. Interventions are counted per reason and per adapter. A randomised test sends commands to every fixture junction and checks the safety rules. |
 | SIG-04 | Done | Demand-dependent stages are skipped until one of their demand detectors calls them |
 | SIG-05 | Done | Fallback to the local plan after missed deadlines, and recovery, are tested |
-| CTL-04 | Partial | Headless lockstep runs at maximum speed, parallel batches, per-tick reward measures and fixed seeds are done. Restarting an episode means starting a new run; there is no restart from saved state (SIM-08, P3). |
+| CTL-04 | Partial | Headless lockstep runs at maximum speed, parallel batches, per-tick reward measures and fixed seeds are done. Episodes can also fork from a saved state (SIM-08) and the Python SDK has a Gymnasium environment (CTL-16). |
 | CTL-05 – CTL-11 | Done | CAP v1 over NATS with per-adapter accounts, hashed keys, hello and heartbeat, describe and tick, lockstep and real-time modes. There are Go and Python SDKs with examples and replay harnesses. Go and Python adapters were tested end to end against SUMO; the Python run replays identically through the Go example. |
 | CTL-12 | Done | Register, enable or disable, rotate key and delete in the Adapters view, with health shown (connection, latency, missed deadlines, interventions, runs). The NATS account still needs a manifest entry and an XACT restart (docs/cap/README.md). |
 | CTL-14 | Done | `detectors_only` or `ground_truth` per scenario; ground truth adds per-approach queues and speeds |
@@ -121,5 +121,28 @@ Status of the Phase 2 (engineering workflow) requirements, as of 2026-10-25. Sam
 ### Not built in Phase 2
 
 - NET-02 has no junction close-up view: turns are edited from the road panel.
-- Corridor RTDB devices (`CORRIDORS.<NAME>`) are not published yet.
-- The Python SDK has no Gymnasium wrapper (CTL-16, P3).
+
+## Phase 3
+
+Status of the Phase 3 requirements, as of 2026-10-25. Same key and test approach as Phase 2: Go tests against SUMO 1.28 (and an embedded NATS server where adapters are involved), and the UI exercised in the development harness, not inside XACT.
+
+| ID | Status | Notes |
+| --- | --- | --- |
+| NET-07 | Done | Refresh from OpenStreetMap (download or upload) converts the new snapshot into the draft's own base network, re-applies the draft's road edits that still fit, keeps intersection edits whose movements are unchanged, and lists the edits it dropped as conflicts (also in the health report). Later road edits apply to the refreshed base. |
+| INT-10 | Done | Copy groups, stages, plans, schedule, transitions, intergreens and timing overrides to other intersections. Movements match by approach compass direction and turn (crossings by the arm they cross); the best quarter turn is found automatically. Detector references map to the target's detector on the same approach lane and purpose. Preview first; copies that fail validation are not applied. |
+| INC-05 | Done | Tenant-wide incident template library with built-in templates, editing, "save as template" from a scenario's incidents, and placement on the map into a scenario (`apply_incident_template`). |
+| DEM-03, DEM-08 | Done | OD method: grid zones with gateway zones at the boundary, productions and attractions from land use and buildings, a doubly constrained gravity model, periods following the time-of-day profile. OD editor: matrix table with cell edits, scaling, CSV download and upload, desire lines on the map. |
+| DEM-13 – DEM-15 | Done | Count import (detector or road, per interval), route calibration by iterative proportional fitting with GEH before and after, and a GEH report with scatter plot for any run. |
+| SCN-07, PRM-01 – PRM-07, PRM-09 | Done | Promotion packages (`.tspkg`, gzip tar with a manifest and checksum): dependencies resolved automatically; runs, results, audit logs and adapter keys excluded; dry run per object (new, changed with a readable difference, unchanged, conflict) with missing secrets and version mismatches; stable IDs; changed network versions added as new versions; one database transaction with file clean-up on failure; rollback; every step audited with the checksum. Data source registrations do not exist yet (P4), so none are exported. |
+| PRM-08 | Not done | P4 (digital twin) |
+| SIM-08 | Done | Save state during a run and fork from it with another controller or extra incidents. Two forks with the same control reproduce each other exactly. |
+| CTL-03 | Done | Built-in `actuated` (MOVA-style), `max_pressure`, `ds_split` (SCATS-style) and `cyclic_optimizer` (SCOOT-style), plus SUMO's own actuated and delay-based programs. They are open approximations, described as such in the UI. |
+| CTL-13 | Done | One adapter can control many intersections in one run; the gym environment and the optimizer use this. |
+| CTL-16 | Done | `traffic_studio.gym.TrafficSignalEnv`: a CAP adapter driven by `reset`/`step`; observations are stage, time in stage and detector data; actions are stage choices; rewards from the tick measures. Works with gymnasium and numpy when installed, otherwise with lists. Tested end to end (30 steps, two episodes). |
+| KPI-06 | Done | Optional HBEFA emissions per scenario (CO2, NOx, PM, fuel) in summaries, comparisons and reports |
+| KPI-07 | Done | Arrivals on green, percent on green and platoon ratio per approach |
+| RES-07 | Done | PDF reports for a run or a comparison (scenario and assumptions, network map, KPI tables, charts, attribution) with go-pdf/fpdf, the engine XACT's reporting uses. XACT's own report templates chart only XACT metric tags, so they cannot show run maps or KPIs. |
+| XI-09 | Done, not verified in XACT | `plugins/widgets/traffic-studio/traffic-dashboards.js` registers intersection status, corridor travel time, network KPI tiles and a compact time-space diagram, fed by the `dashboard` operation (live while a run with a live view is active, otherwise the last run). |
+| UI-14, UI-15, UI-17 | Done | Corridors workspace: green-wave band diagram with offset optimisation and apply, time-space diagram from run trajectories, Purdue coordination diagram per approach |
+| UI-20 | Done | Optimizer: cycle, split and offset sweeps as a batch with common seeds, ranked with confidence intervals; apply the best to the draft |
+| API-03 | Done | `traffic_studio.Studio`: any operation over REST (`POST /traffic/api/v1/ops/{op}`), queue a comparison batch, wait, and comparison, runs, series and CSV exports as pandas data frames (lists without pandas), PDF reports |

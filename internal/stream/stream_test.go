@@ -87,8 +87,12 @@ func TestWebSocketStream(t *testing.T) {
 	defer conn.CloseNow()
 	sub, _ := json.Marshal(map[string]any{"t": "subscribe", "vp": []float64{18.46, -33.97, 18.48, -33.95}, "z": 17, "hz": 10})
 	conn.Write(ctx, websocket.MessageText, sub)
-	if hub.Viewers("run1") != 1 {
-		t.Fatal("viewer not counted")
+	// The server attaches the viewer on its own goroutine.
+	for deadline := time.Now().Add(2 * time.Second); hub.Viewers("run1") != 1; {
+		if time.Now().After(deadline) {
+			t.Fatal("viewer not counted")
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 
 	seen := map[string]map[string]any{}

@@ -33,7 +33,9 @@ func ValidToken(s string) bool { return token.MatchString(s) }
 
 type Config struct {
 	Environment string // production or development
-	DevMode     bool   // development-only HTTP request bridge and harness
+	// Installation names this installation in promotion packages (PRM-03).
+	Installation string
+	DevMode      bool // development-only HTTP request bridge and harness
 
 	NATSURL       string
 	NATSUser      string
@@ -129,6 +131,7 @@ func load(get func(string) string) (Config, error) {
 	}
 	c := Config{
 		Environment:         strings.ToLower(str("TRAFFIC_ENVIRONMENT", "production")),
+		Installation:        str("TRAFFIC_INSTALLATION", hostname()),
 		NATSURL:             str("NATS_URL", "nats://127.0.0.1:4222"),
 		NATSUser:            str("NATS_USER", "app:traffic"),
 		NATSPassword:        get("NATS_PASSWORD"),
@@ -270,4 +273,12 @@ func dirHas(dir, name string) bool {
 // SubjectPrefix is the application request namespace for this tenant/scope.
 func (c Config) SubjectPrefix() string {
 	return "xact.app.v1." + c.Tenant + "." + ApplicationID + "." + c.Scope
+}
+
+func hostname() string {
+	h, err := os.Hostname()
+	if err != nil || h == "" {
+		return "traffic-studio"
+	}
+	return h
 }

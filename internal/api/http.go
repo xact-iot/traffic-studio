@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -59,12 +60,18 @@ func (s *Service) Handler(d HTTPDeps) http.Handler {
 		mux.Handle("GET "+p+"/ws", d.WS)
 	}
 	mux.HandleFunc("POST "+p+"/api/v1/uploads", s.auth(d, PermEngineer, s.upload))
+	mux.HandleFunc("POST "+p+"/api/v1/ops/{op}", s.auth(d, PermView, s.restOp))
 	mux.HandleFunc("GET "+p+"/api/v1/networks/{id}/geometry", s.auth(d, PermView, s.geometry))
 	mux.HandleFunc("GET "+p+"/api/v1/networks/{id}/signals.csv", s.auth(d, PermView, s.versionFile("traffic-signals.csv", "text/csv")))
 	mux.HandleFunc("GET "+p+"/api/v1/networks/{id}/signals.geojson", s.auth(d, PermView, s.versionFile("traffic-signals.geojson", "application/geo+json")))
 	mux.HandleFunc("GET "+p+"/api/v1/runs/{id}/manifest", s.auth(d, PermView, s.runManifest))
 	mux.HandleFunc("GET "+p+"/api/v1/runs/{id}/log", s.auth(d, PermEngineer, s.runLog))
 	mux.HandleFunc("GET "+p+"/api/v1/runs/{id}/export/{kind}", s.auth(d, PermView, s.exportCSV))
+	mux.HandleFunc("GET "+p+"/api/v1/scenarios/{id}/od.csv", s.auth(d, PermView, s.exportOD))
+	mux.HandleFunc("GET "+p+"/api/v1/runs/{id}/report.pdf", s.auth(d, PermView, s.runReport))
+	mux.HandleFunc("GET "+p+"/api/v1/comparisons/report.pdf", s.auth(d, PermView, s.comparisonReport))
+	mux.HandleFunc("POST "+p+"/api/v1/packages", s.auth(d, PermAdmin, s.uploadPackage))
+	mux.HandleFunc("GET "+p+"/api/v1/packages/{id}", s.auth(d, PermAdmin, s.downloadPackage))
 	if s.Cfg.DevMode {
 		mux.HandleFunc("POST "+p+"/dev/request/{op}", s.devRequest)
 		mux.HandleFunc("GET "+p+"/dev/", s.devStatic(d.DevDir))
@@ -357,6 +364,8 @@ func (s *Service) devStatic(root string) http.HandlerFunc {
 			path = filepath.Join(root, "dev", "harness.html")
 		case rel == "traffic-studio.js":
 			path = filepath.Join(root, "plugins", "widgets", "traffic-studio", "traffic-studio.js")
+		case rel == "traffic-dashboards.js":
+			path = filepath.Join(root, "plugins", "widgets", "traffic-studio", "traffic-dashboards.js")
 		case rel == "traffic-live.js":
 			path = filepath.Join(root, "plugins", "map-layer", "traffic-live.js")
 		case strings.HasPrefix(rel, "leaflet/") && s.Cfg.DevLeafletDir != "":
@@ -384,4 +393,32 @@ func removeAll(dir string) error {
 		return errors.New("refusing to remove root")
 	}
 	return os.RemoveAll(dir)
+}
+
+// restOp runs any operation over REST for scripts and the Python SDK
+// (API-01, API-03): POST /api/v1/ops/{op} with the payload as the body and
+// an optional Idempotency-Key header for write retries (API-04).
+func (s *Service) restOp(w http.ResponseWriter, r *http.Request, c Caller) {
+	op := r.PathValue("op")
+	r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		httpError(w, http.StatusRequestEntityTooLarge, "The request body is too large.")
+		return
+	}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		raw = []byte("{}")
+	}
+	res, err := s.Call(r.Context(), c, op, r.Header.Get("Idempotency-Key"), raw)
+	if err != nil {
+		e := toRPC(err)
+		code := map[string]int{"invalid": http.StatusBadRequest, "forbidden": http.StatusForbidden, "not_found": http.StatusNotFound,
+			"conflict": http.StatusConflict, "unavailable": http.StatusServiceUnavailable, "quota": http.StatusInsufficientStorage}[e.Code]
+		if code == 0 {
+			code = http.StatusInternalServerError
+		}
+		writeJSON(w, code, map[string]any{"ok": false, "error": map[string]string{"code": e.Code, "message": e.Message}})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "data": res})
 }

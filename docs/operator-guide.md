@@ -37,6 +37,7 @@ go build -o build/traffic-studio ./cmd/traffic-studio
 1. Copy the manifest and widget into XACT's plugin directory:
    - `plugins/applications/traffic.json` → `PLUGIN_DIR/applications/traffic.json`
    - `plugins/widgets/traffic-studio/traffic-studio.js` → `PLUGIN_DIR/widgets/traffic-studio.js`
+   - `plugins/widgets/traffic-studio/traffic-dashboards.js` → `PLUGIN_DIR/widgets/traffic-dashboards.js` (the dashboard widgets: intersection status, corridor travel time, network KPIs, time-space)
    - `plugins/map-layer/traffic-live.js` → `PLUGIN_DIR/map-layer/traffic-live.js`. This is required: it is the live module the widget uses, and it also adds the **Traffic (live simulation)** layer type to XACT's Area Map.
 2. Replace `default` in the manifest's service subjects with your tenant and scope when they differ.
 3. In the XACT server's `.env`, set `TRAFFIC_NATS_PASSWORD` to a long random secret. The service uses the same value.
@@ -149,9 +150,16 @@ The network with a running simulation (its live binding) publishes, below `TRAFF
 
 - `STATUS`: mode, state, run ID, simulation time, vehicle counts, mean speed;
 - `INTERSECTIONS.<NAME>`: `meta.lat` and `meta.lon`, the signal stage, plan and cycle, queue and flow;
-- `DETECTORS.<NAME>`: flow, occupancy and speed every 15 seconds.
+- `DETECTORS.<NAME>`: flow, occupancy and speed every 15 seconds;
+- `CORRIDORS.<NAME>`: the route for the Area Map and live travel time, free-flow time, travel time index and speed.
 
 Only changed tags are sent. Individual vehicles are never written to the RTDB.
+
+## 7a. Promotion, scripting and reports
+
+- `TRAFFIC_INSTALLATION` names this installation in promotion packages (default: the host name). Packages are kept under the data directory's `packages/`; uploads may be up to four times `TRAFFIC_MAX_UPLOAD_MB`.
+- Scripts and the Python SDK call `POST /xact/traffic/api/v1/ops/{op}` with an XACT bearer token; each operation keeps its own permission check.
+- PDF reports are served at `/api/v1/runs/{id}/report.pdf` and `/api/v1/comparisons/report.pdf`.
 
 ## 8. Security notes
 

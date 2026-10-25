@@ -17,6 +17,9 @@
   header b { color:#fbbf24; } header button { font:inherit; }
   #host { position:absolute; top:34px; left:0; right:0; bottom:0; }
   traffic-studio { height:100%; }
+  #host.dash { display:grid; grid-template-columns:repeat(6,1fr); grid-auto-rows:260px; gap:12px; padding:12px; overflow:auto; background:#e2e8f0; }
+  [data-theme=dark] #host.dash { background:#020617; }
+  .card { background:var(--widget-bg); border:1px solid var(--border-color); border-radius:8px; overflow:hidden; }
 </style>
 </head>
 <body>
@@ -27,6 +30,7 @@
 (function () {
   const base = location.pathname.replace(/\/dev\/.*$/, '');   // "/traffic"
   const all = { view: true, operate: true, engineer: true, admin: true };
+  const query = new URLSearchParams(location.search), page = query.get('page');
   function loadScript(src) { return new Promise((ok, fail) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => fail(new Error('could not load ' + src)); document.head.appendChild(s); }); }
   function loadCSS(href) { return new Promise(ok => { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = href; l.onload = ok; l.onerror = ok; document.head.appendChild(l); }); }
   let leaflet;
@@ -56,13 +60,28 @@
     registerWidget(meta, klass) {
       customElements.define(meta.type, klass);
       const el = document.createElement(meta.type);
+      if (page === 'dashboards') {
+        // Dashboard widgets (XI-09) in cards, configured from the URL.
+        const card = document.createElement('div');
+        card.className = 'card';
+        card.style.gridColumn = `span ${Math.min(3, Math.ceil(meta.defaultW / 4))}`;
+        el.setConfig?.(Object.fromEntries(['network', 'intersection', 'corridor'].map(k => [k, query.get(k) || ''])));
+        card.appendChild(el);
+        document.getElementById('host').appendChild(card);
+        return;
+      }
       document.getElementById('host').appendChild(el);
     },
   };
   document.getElementById('theme').onclick = () => {
     const d = document.documentElement; d.dataset.theme = d.dataset.theme === 'dark' ? '' : 'dark';
   };
-  loadScript(`${base}/dev/traffic-live.js`).then(() => loadScript(`${base}/dev/traffic-studio.js`)).catch(e => { document.getElementById('host').textContent = e.message; });
+  if (page === 'dashboards') {
+    document.getElementById('host').classList.add('dash');
+    loadScript(`${base}/dev/traffic-dashboards.js`).catch(e => { document.getElementById('host').textContent = e.message; });
+  } else {
+    loadScript(`${base}/dev/traffic-live.js`).then(() => loadScript(`${base}/dev/traffic-studio.js`)).catch(e => { document.getElementById('host').textContent = e.message; });
+  }
 })();
 </script>
 </body>

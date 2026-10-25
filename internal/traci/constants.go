@@ -89,6 +89,7 @@ const (
 	VarType         = 0x4f
 	VarRoadID       = 0x50
 	VarLaneID       = 0x51
+	VarLanePosition = 0x56
 	VarSignals      = 0x5b
 	VarWaitingTime  = 0x7a
 	VarTau          = 0x48

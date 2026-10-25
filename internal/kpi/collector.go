@@ -71,6 +71,7 @@ type CollectorConfig struct {
 	Approaches    []ApproachInfo
 	Detectors     []DetectorInfo
 	LOSThresholds []float64
+	Corridors     []CorridorInfo
 }
 
 // Series values per interval. Index i covers [Start+i*Interval, +Interval).
@@ -146,7 +147,12 @@ type Results struct {
 	EstQueue     map[string][]float64           `json:"est_queue"`    // detector-estimated queue by intersection
 	Totals       Totals                         `json:"totals"`
 	Trips        *TripStats                     `json:"trips,omitempty"`
-	losThresh    []float64
+	// PCD holds per-approach cycles for Purdue coordination diagrams
+	// (UI-17), measurement period only.
+	PCD [][]PCDCycle `json:"pcd,omitempty"`
+	// Corridors holds time-space data per corridor (UI-14).
+	Corridors []CorridorTS `json:"corridors,omitempty"`
+	losThresh []float64
 }
 
 // Totals over the measurement period.
@@ -164,6 +170,16 @@ type IntersectionTotal struct {
 	MaxQueueVeh   int     `json:"max_queue_veh"`
 }
 
+// PCDCycle is one signal cycle of an approach, from the start of red to
+// the next start of red, with projected arrivals at the stop line (s from
+// the cycle start).
+type PCDCycle struct {
+	StartS      float64   `json:"start_s"`
+	CycleS      float64   `json:"cycle_s"`
+	GreenStartS float64   `json:"green_start_s"`
+	Arrivals    []float64 `json:"arrivals"`
+}
+
 type ApproachTotal struct {
 	Edge          string  `json:"edge"`
 	Intersection  string  `json:"intersection"`
@@ -177,6 +193,11 @@ type ApproachTotal struct {
 	DoS           float64 `json:"dos"`
 	GreenUtil     float64 `json:"green_util"`
 	CycleFailures int     `json:"cycle_failures"`
+	// Coordination (KPI-07): share of arrivals during green, and that
+	// share relative to the green ratio (platoon ratio; > 1 is favourable).
+	Arrivals       int     `json:"arrivals"`
+	PercentOnGreen float64 `json:"percent_on_green"`
+	PlatoonRatio   float64 `json:"platoon_ratio"`
 }
 
 type LinkTotal struct {
@@ -208,7 +229,10 @@ type Collector struct {
 	interval  int
 	netSpeed  float64
 	netSteps  float64
-	approachN []int // steps in interval (for means)
+	approachN []int          // steps in interval (for means)
+	greens    [][][2]float64 // per approach: green intervals [start, end]
+	arrivals  [][]float64    // per approach: projected stop-line arrival times
+	corridors []*corridorRec
 }
 
 // NewCollector prepares a collector.
@@ -217,7 +241,8 @@ func NewCollector(cfg CollectorConfig) *Collector {
 		cfg.IntervalS = 60
 	}
 	c := &Collector{cfg: cfg, byEdge: map[int][]int{}, vehicles: map[int]*vehState{},
-		halting: make([]int, len(cfg.Approaches)), green: make([]bool, len(cfg.Approaches)), interval: -1}
+		halting: make([]int, len(cfg.Approaches)), green: make([]bool, len(cfg.Approaches)), interval: -1,
+		greens: make([][][2]float64, len(cfg.Approaches)), arrivals: make([][]float64, len(cfg.Approaches))}
 	c.res = &Results{IntervalS: cfg.IntervalS, StartS: cfg.BeginS, MeasureFromS: cfg.MeasureFromS, Edges: cfg.Edges,
 		Approaches: cfg.Approaches, Detectors: cfg.Detectors, Approach: make([][]ApproachPoint, len(cfg.Approaches)),
 		Intersection: map[string][]IntersectionPoint{}, Link: make([][]LinkPoint, len(cfg.Edges)),
@@ -225,6 +250,7 @@ func NewCollector(cfg CollectorConfig) *Collector {
 	for i, a := range cfg.Approaches {
 		c.byEdge[a.Edge] = append(c.byEdge[a.Edge], i)
 	}
+	c.initCorridors()
 	return c
 }
 
@@ -287,6 +313,10 @@ func (c *Collector) Step(t, dt float64, vehicles []live.Vehicle, states map[stri
 			c.leave(vs, v.Edge, t, idx, greenNow)
 			if v.Edge >= 0 {
 				c.res.Link[v.Edge][idx].entries++
+				e := c.cfg.Edges[v.Edge]
+				for _, ai := range c.byEdge[v.Edge] {
+					c.arrivals[ai] = append(c.arrivals[ai], t+e.LengthM/math.Max(e.VmaxMS, 1))
+				}
 			}
 			vs.edge, vs.entered = v.Edge, t
 			vs.halted = false
@@ -323,6 +353,7 @@ func (c *Collector) Step(t, dt float64, vehicles []live.Vehicle, states map[stri
 			delete(c.vehicles, k)
 		}
 	}
+	c.corridorStep(t, vehicles)
 	np.Running += float64(len(vehicles))
 	np.Halting += float64(halting)
 	c.netSpeed += speedSum
@@ -346,6 +377,12 @@ func (c *Collector) Step(t, dt float64, vehicles []live.Vehicle, states map[stri
 		}
 		if c.green[i] && !greenNow[i] && q > 0 {
 			ap.CycleFailures++
+		}
+		if greenNow[i] && !c.green[i] {
+			c.greens[i] = append(c.greens[i], [2]float64{t, math.Inf(1)})
+		}
+		if !greenNow[i] && c.green[i] && len(c.greens[i]) > 0 {
+			c.greens[i][len(c.greens[i])-1][1] = t
 		}
 		c.green[i] = greenNow[i]
 	}
@@ -498,7 +535,58 @@ func (c *Collector) Finish(endS float64) *Results {
 		r.EstQueue[in] = series
 	}
 	c.totals(endS)
+	c.coordination(endS)
+	c.finishCorridors(endS)
 	return r
+}
+
+// coordination computes arrivals on green and Purdue diagram cycles.
+func (c *Collector) coordination(endS float64) {
+	r := c.res
+	r.PCD = make([][]PCDCycle, len(c.cfg.Approaches))
+	for a := range c.cfg.Approaches {
+		g := c.greens[a]
+		if len(g) == 0 || a >= len(r.Totals.Approaches) {
+			continue
+		}
+		for k := range g {
+			if math.IsInf(g[k][1], 1) {
+				g[k][1] = endS
+			}
+		}
+		arr := c.arrivals[a]
+		sort.Float64s(arr)
+		var onGreen, total int
+		var greenTime, cycleTime float64
+		// Cycles run from the end of one green to the end of the next.
+		for k := 1; k < len(g); k++ {
+			start, end := g[k-1][1], g[k][1]
+			if start < c.cfg.MeasureFromS || end > endS {
+				continue
+			}
+			cyc := PCDCycle{StartS: start, CycleS: end - start, GreenStartS: g[k][0] - start}
+			i := sort.SearchFloat64s(arr, start)
+			for ; i < len(arr) && arr[i] < end; i++ {
+				off := arr[i] - start
+				cyc.Arrivals = append(cyc.Arrivals, math.Round(off*10)/10)
+				total++
+				if arr[i] >= g[k][0] {
+					onGreen++
+				}
+			}
+			greenTime += g[k][1] - g[k][0]
+			cycleTime += end - start
+			r.PCD[a] = append(r.PCD[a], cyc)
+		}
+		t := &r.Totals.Approaches[a]
+		t.Arrivals = total
+		if total > 0 {
+			t.PercentOnGreen = round1(100 * float64(onGreen) / float64(total))
+			if greenTime > 0 {
+				t.PlatoonRatio = round2(float64(onGreen) / float64(total) / (greenTime / cycleTime))
+			}
+		}
+	}
 }
 
 func (c *Collector) measured(i int, endS float64) bool {

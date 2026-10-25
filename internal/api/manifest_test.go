@@ -55,7 +55,8 @@ func TestManifestMatchesService(t *testing.T) {
 	if !slices.Equal(got, ops) {
 		t.Fatalf("manifest operations\n%v\nservice operations\n%v", got, ops)
 	}
-	if m.ID != "traffic" || m.Resource.ID != "traffic-studio" || len(m.Widgets) != 1 || m.Widgets[0] != "traffic-studio" {
+	wantWidgets := []string{"traffic-studio", "traffic-intersection-status", "traffic-corridor-time", "traffic-network-kpis", "traffic-time-space"}
+	if m.ID != "traffic" || m.Resource.ID != "traffic-studio" || !slices.Equal(m.Widgets, wantWidgets) {
 		t.Fatalf("identity: %+v", m)
 	}
 	// The proxy forwards /xact/traffic/* to the service's /traffic/*; uploads

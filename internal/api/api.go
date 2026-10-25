@@ -114,59 +114,84 @@ func New(s *Service) *Service {
 		s.Editor = &editor.Editor{Store: s.Store, Layout: s.Layout, Tools: s.Tools, Log: s.Log}
 	}
 	s.ops = map[string]operation{
-		"get_status":           {PermView, false, s.getStatus},
-		"list_profiles":        {PermView, false, s.listProfiles},
-		"list_networks":        {PermView, false, s.listNetworks},
-		"get_network":          {PermView, false, s.getNetwork},
-		"import_network":       {PermEngineer, true, s.importNetwork},
-		"cancel_import":        {PermEngineer, true, s.cancelImport},
-		"get_job":              {PermView, false, s.getJob},
-		"update_network":       {PermEngineer, true, s.updateNetwork},
-		"delete_network":       {PermAdmin, true, s.deleteNetwork},
-		"list_intersections":   {PermView, false, s.listIntersections},
-		"get_intersection":     {PermView, false, s.getIntersection},
-		"list_scenarios":       {PermView, false, s.listScenarios},
-		"get_scenario":         {PermView, false, s.getScenario},
-		"update_scenario":      {PermEngineer, true, s.updateScenario},
-		"start_session":        {PermOperate, true, s.startSession},
-		"control_session":      {PermOperate, true, s.controlSession},
-		"open_stream":          {PermView, false, s.openStream},
-		"list_runs":            {PermView, false, s.listRuns},
-		"get_run":              {PermView, false, s.getRun},
-		"delete_run":           {PermEngineer, true, s.deleteRun},
-		"get_audit":            {PermAdmin, false, s.getAudit},
-		"list_adapters":        {PermView, false, s.listAdapters},
-		"create_adapter":       {PermAdmin, true, s.createAdapter},
-		"update_adapter":       {PermAdmin, true, s.updateAdapter},
-		"rotate_adapter_key":   {PermAdmin, true, s.rotateAdapterKey},
-		"delete_adapter":       {PermAdmin, true, s.deleteAdapter},
-		"signal_command":       {PermOperate, true, s.signalCommand},
-		"create_scenario":      {PermEngineer, true, s.createScenario},
-		"delete_scenario":      {PermEngineer, true, s.deleteScenario},
-		"start_batch":          {PermOperate, true, s.startBatch},
-		"list_batches":         {PermView, false, s.listBatches},
-		"cancel_batch":         {PermOperate, true, s.cancelBatch},
-		"incident":             {PermOperate, true, s.incidentCommand},
-		"save_run_incidents":   {PermEngineer, true, s.saveRunIncidents},
-		"rerun":                {PermOperate, true, s.rerun},
-		"get_results":          {PermView, false, s.getResults},
-		"compare_runs":         {PermView, false, s.compareRuns},
-		"save_comparison":      {PermOperate, true, s.saveComparison},
-		"list_comparisons":     {PermView, false, s.listComparisons},
-		"delete_comparison":    {PermOperate, true, s.deleteComparison},
-		"pin_run":              {PermOperate, true, s.pinRun},
-		"purge_run_outputs":    {PermEngineer, true, s.purgeRunOutputs},
-		"get_storage":          {PermView, false, s.getStorage},
-		"list_versions":        {PermView, false, s.listVersions},
-		"edit_intersection":    {PermEngineer, true, s.editIntersection},
-		"intersection_details": {PermView, false, s.intersectionDetails},
-		"patch_network":        {PermEngineer, true, s.patchNetwork},
-		"publish_version":      {PermEngineer, true, s.publishVersion},
-		"discard_draft":        {PermEngineer, true, s.discardDraft},
-		"get_edge":             {PermView, false, s.getEdge},
-		"create_corridor":      {PermEngineer, true, s.createCorridor},
-		"delete_corridor":      {PermEngineer, true, s.deleteCorridor},
-		"regenerate_demand":    {PermEngineer, true, s.regenerateDemand},
+		"get_status":               {PermView, false, s.getStatus},
+		"list_profiles":            {PermView, false, s.listProfiles},
+		"list_networks":            {PermView, false, s.listNetworks},
+		"get_network":              {PermView, false, s.getNetwork},
+		"import_network":           {PermEngineer, true, s.importNetwork},
+		"cancel_import":            {PermEngineer, true, s.cancelImport},
+		"get_job":                  {PermView, false, s.getJob},
+		"update_network":           {PermEngineer, true, s.updateNetwork},
+		"delete_network":           {PermAdmin, true, s.deleteNetwork},
+		"list_intersections":       {PermView, false, s.listIntersections},
+		"get_intersection":         {PermView, false, s.getIntersection},
+		"list_scenarios":           {PermView, false, s.listScenarios},
+		"get_scenario":             {PermView, false, s.getScenario},
+		"update_scenario":          {PermEngineer, true, s.updateScenario},
+		"start_session":            {PermOperate, true, s.startSession},
+		"control_session":          {PermOperate, true, s.controlSession},
+		"open_stream":              {PermView, false, s.openStream},
+		"list_runs":                {PermView, false, s.listRuns},
+		"get_run":                  {PermView, false, s.getRun},
+		"delete_run":               {PermEngineer, true, s.deleteRun},
+		"get_audit":                {PermAdmin, false, s.getAudit},
+		"list_adapters":            {PermView, false, s.listAdapters},
+		"create_adapter":           {PermAdmin, true, s.createAdapter},
+		"update_adapter":           {PermAdmin, true, s.updateAdapter},
+		"rotate_adapter_key":       {PermAdmin, true, s.rotateAdapterKey},
+		"delete_adapter":           {PermAdmin, true, s.deleteAdapter},
+		"signal_command":           {PermOperate, true, s.signalCommand},
+		"create_scenario":          {PermEngineer, true, s.createScenario},
+		"delete_scenario":          {PermEngineer, true, s.deleteScenario},
+		"start_batch":              {PermOperate, true, s.startBatch},
+		"list_batches":             {PermView, false, s.listBatches},
+		"get_batch":                {PermView, false, s.getBatch},
+		"cancel_batch":             {PermOperate, true, s.cancelBatch},
+		"incident":                 {PermOperate, true, s.incidentCommand},
+		"save_run_incidents":       {PermEngineer, true, s.saveRunIncidents},
+		"rerun":                    {PermOperate, true, s.rerun},
+		"get_results":              {PermView, false, s.getResults},
+		"compare_runs":             {PermView, false, s.compareRuns},
+		"save_comparison":          {PermOperate, true, s.saveComparison},
+		"list_comparisons":         {PermView, false, s.listComparisons},
+		"delete_comparison":        {PermOperate, true, s.deleteComparison},
+		"pin_run":                  {PermOperate, true, s.pinRun},
+		"purge_run_outputs":        {PermEngineer, true, s.purgeRunOutputs},
+		"get_storage":              {PermView, false, s.getStorage},
+		"list_versions":            {PermView, false, s.listVersions},
+		"edit_intersection":        {PermEngineer, true, s.editIntersection},
+		"intersection_details":     {PermView, false, s.intersectionDetails},
+		"patch_network":            {PermEngineer, true, s.patchNetwork},
+		"publish_version":          {PermEngineer, true, s.publishVersion},
+		"discard_draft":            {PermEngineer, true, s.discardDraft},
+		"get_edge":                 {PermView, false, s.getEdge},
+		"create_corridor":          {PermEngineer, true, s.createCorridor},
+		"delete_corridor":          {PermEngineer, true, s.deleteCorridor},
+		"regenerate_demand":        {PermEngineer, true, s.regenerateDemand},
+		"green_wave":               {PermView, false, s.greenWave},
+		"apply_offsets":            {PermEngineer, true, s.applyOffsets},
+		"start_optimizer":          {PermOperate, true, s.startOptimizer},
+		"optimizer_results":        {PermView, false, s.optimizerResults},
+		"apply_optimizer":          {PermEngineer, true, s.applyOptimizer},
+		"save_state":               {PermOperate, true, s.saveState},
+		"get_od":                   {PermView, false, s.getOD},
+		"update_od":                {PermEngineer, true, s.updateOD},
+		"import_counts":            {PermEngineer, true, s.importCounts},
+		"calibrate_demand":         {PermEngineer, true, s.calibrateDemand},
+		"calibration_report":       {PermView, false, s.calibrationReport},
+		"fork_run":                 {PermOperate, true, s.forkRun},
+		"refresh_network":          {PermEngineer, true, s.refreshNetwork},
+		"copy_intersection":        {PermEngineer, true, s.copyIntersection},
+		"list_incident_templates":  {PermView, false, s.listIncidentTemplates},
+		"save_incident_template":   {PermEngineer, true, s.saveIncidentTemplate},
+		"delete_incident_template": {PermEngineer, true, s.deleteIncidentTemplate},
+		"apply_incident_template":  {PermEngineer, true, s.applyIncidentTemplate},
+		"dashboard":                {PermView, false, s.dashboard},
+		"export_package":           {PermAdmin, true, s.exportPackage},
+		"list_promotions":          {PermAdmin, false, s.listPromotions},
+		"promotion_dry_run":        {PermAdmin, false, s.promotionDryRun},
+		"apply_promotion":          {PermAdmin, true, s.applyPromotion},
+		"rollback_promotion":       {PermAdmin, true, s.rollbackPromotion},
 	}
 	return s
 }
@@ -651,6 +676,11 @@ type networkRef struct {
 type startPayload struct {
 	ScenarioID string  `json:"scenario_id"`
 	Speed      float64 `json:"speed"`
+	// For scripts and training (API-03, CTL-16): run without a live view,
+	// with another controller and seed than the scenario's.
+	Headless bool                   `json:"headless"`
+	Control  *model.ControlSettings `json:"control"`
+	Seed     *int64                 `json:"seed"`
 }
 
 func (s *Service) startSession(ctx context.Context, c Caller, raw json.RawMessage) (any, error) {
@@ -664,7 +694,13 @@ func (s *Service) startSession(ctx context.Context, c Caller, raw json.RawMessag
 	if p.Speed < 0 || p.Speed > 100 {
 		return nil, errf("invalid", "Speed must be between 0 (as fast as possible) and 100.")
 	}
-	run, err := s.Sessions.Start(ctx, c.Tenant, c.Scope, p.ScenarioID, c.UserID, session.StartOptions{Speed: p.Speed})
+	if err := s.checkControl(ctx, c, p.Control); err != nil {
+		return nil, err
+	}
+	if p.Seed != nil && *p.Seed < 0 {
+		return nil, errf("invalid", "The seed must not be negative.")
+	}
+	run, err := s.Sessions.Start(ctx, c.Tenant, c.Scope, p.ScenarioID, c.UserID, session.StartOptions{Speed: p.Speed, Headless: p.Headless, Control: p.Control, Seed: p.Seed})
 	if err != nil {
 		if run != nil {
 			return nil, errf("failed", "The simulation could not start: %v", err)
@@ -792,4 +828,27 @@ func (s *Service) getAudit(ctx context.Context, c Caller, raw json.RawMessage) (
 	}
 	list, err := s.Store.ListAudit(ctx, c.Tenant, c.Scope, p.Limit)
 	return map[string]any{"entries": list}, err
+}
+
+// checkControl validates a run's control override.
+func (s *Service) checkControl(ctx context.Context, c Caller, ctl *model.ControlSettings) error {
+	if ctl == nil {
+		return nil
+	}
+	names := []string{ctl.Default}
+	for _, a := range ctl.Assignments {
+		names = append(names, a.Controller)
+	}
+	for _, name := range names {
+		if name == "" || name == control.FixedTime || control.Builtins[name] != nil {
+			continue
+		}
+		if _, native := control.NativePrograms[name]; native {
+			continue
+		}
+		if _, _, err := s.Store.GetAdapter(ctx, c.Tenant, name); err != nil {
+			return errf("invalid", "%q is not a built-in strategy or a registered adapter.", name)
+		}
+	}
+	return nil
 }

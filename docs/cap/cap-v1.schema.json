@@ -410,6 +410,12 @@
           },
           "type": "array"
         },
+        "plan_details": {
+          "items": {
+            "$ref": "#/$defs/PlanDesc"
+          },
+          "type": "array"
+        },
         "plans": {
           "items": {
             "type": "string"
@@ -579,6 +585,51 @@
       ],
       "type": "object"
     },
+    "PlanDesc": {
+      "properties": {
+        "cycle_s": {
+          "type": "number"
+        },
+        "id": {
+          "type": "string"
+        },
+        "offset_s": {
+          "type": "number"
+        },
+        "stages": {
+          "items": {
+            "$ref": "#/$defs/PlanStage"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "offset_s",
+        "stages",
+        "cycle_s"
+      ],
+      "type": "object"
+    },
+    "PlanStage": {
+      "properties": {
+        "green_s": {
+          "type": "number"
+        },
+        "interstage_s": {
+          "type": "number"
+        },
+        "stage": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "stage",
+        "green_s",
+        "interstage_s"
+      ],
+      "type": "object"
+    },
     "PriorityRequest": {
       "properties": {
         "approach": {
@@ -613,6 +664,24 @@
     },
     "StageDesc": {
       "properties": {
+        "demand_dependent": {
+          "type": "boolean"
+        },
+        "demand_detectors": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "extension_detectors": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "gap_s": {
+          "type": "number"
+        },
         "groups": {
           "items": {
             "type": "string"

@@ -2943,5 +2943,6 @@
   @media (max-width:1100px){.ts-work{left:190px}}
   `;
 
-  window.XACT.registerWidget({ type: 'traffic-studio', name: 'Traffic Studio', icon: '🚦', defaultW: 24, defaultH: 22, minW: 10, minH: 12 }, TrafficStudio);
+  // fullscreen: dashboards let viewers expand the Studio to full screen by default.
+  window.XACT.registerWidget({ type: 'traffic-studio', name: 'Traffic Studio', icon: '🚦', defaultW: 24, defaultH: 22, minW: 10, minH: 12, fullscreen: true }, TrafficStudio);
 })();

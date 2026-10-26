@@ -184,9 +184,9 @@
     }
   }
 
-  const reg = (type, name, icon, w, h, klass) => window.XACT.registerWidget({ type, name, icon, defaultW: w, defaultH: h, minW: 3, minH: 3 }, klass);
+  const reg = (type, name, icon, w, h, klass, fullscreen = false) => window.XACT.registerWidget({ type, name, icon, defaultW: w, defaultH: h, minW: 3, minH: 3, fullscreen }, klass);
   reg('traffic-intersection-status', 'Traffic: intersection status', '🚦', 6, 7, IntersectionStatus);
   reg('traffic-corridor-time', 'Traffic: corridor travel time', '⏱', 6, 4, CorridorTravelTime);
   reg('traffic-network-kpis', 'Traffic: network KPIs', '📊', 8, 4, NetworkKPIs);
-  reg('traffic-time-space', 'Traffic: time-space diagram', '📈', 8, 6, TimeSpace);
+  reg('traffic-time-space', 'Traffic: time-space diagram', '📈', 8, 6, TimeSpace, true);
 })();

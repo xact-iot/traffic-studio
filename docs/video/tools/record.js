@@ -137,6 +137,8 @@ class Tutorial {
     const target = await this.point(this.$(`.ts-mdrop button.ts-mi:has-text("${item}")`));
     await this.moveTo({ x: title.x, y: target.y }, 400);
     await this.click(target, { ms: 400 });
+    // Menus stay open while hovered: move off so the dropdown closes.
+    await this.moveTo({ x: VIEW.width * 0.55, y: VIEW.height * 0.55 }, 500);
   }
   // Draws an outlined box (with an optional label) around a target or a
   // {x, y, width, height} rectangle. Returns a function that removes it.
@@ -169,8 +171,10 @@ class Tutorial {
     await this.eval((w, [lat, lon, zoom, s]) => new Promise(done => { w.map.once('moveend', () => done()); w.map.flyTo([lat, lon], zoom, { duration: s }); }), [lat, lon, zoom, seconds]);
     await sleep(500);
   }
-  async flyToBounds(bounds, seconds = 2.5) {
-    await this.eval((w, [b, s]) => new Promise(done => { w.map.once('moveend', () => done()); w.map.flyToBounds(b, { duration: s, padding: [30, 30] }); }), [bounds, seconds]);
+  // Fits the map to bounds; `right` keeps clear of a docked panel that
+  // covers the right-hand side of the map.
+  async flyToBounds(bounds, seconds = 2.5, right = 0) {
+    await this.eval((w, [b, s, r]) => new Promise(done => { w.map.once('moveend', () => done()); w.map.flyToBounds(b, { duration: s, paddingTopLeft: [30, 30], paddingBottomRight: [30 + r, 30] }); }), [bounds, seconds, right]);
     await sleep(500);
   }
   // Pauses the capture until `check()` returns true, then shows how much

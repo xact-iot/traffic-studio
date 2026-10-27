@@ -94,24 +94,38 @@ func Bandwidth(stops []Stop, offsets []float64, cycle, speed float64, outbound b
 }
 
 // Optimize searches offsets (the first stop's stays fixed) that maximise
-// the sum of both directions' bandwidths, by coordinate descent in 1 s
-// steps.
+// the sum of both directions' bandwidths, in 1 s steps. Changing one offset
+// at a time cannot open a band that every other stop still blocks, so it
+// first builds one stop by stop, choosing each offset for the widest band
+// over the stops placed so far, then refines that by coordinate descent.
+// The current offsets are kept if they are better.
 func Optimize(stops []Stop, cycle, speed float64) []float64 {
-	off := make([]float64, len(stops))
+	score := func(st []Stop, off []float64) float64 {
+		return Bandwidth(st, off, cycle, speed, true).WidthS + Bandwidth(st, off, cycle, speed, false).WidthS
+	}
+	current := make([]float64, len(stops))
 	for i, s := range stops {
-		off[i] = s.OffsetS
+		current[i] = s.OffsetS
 	}
-	score := func() float64 {
-		return Bandwidth(stops, off, cycle, speed, true).WidthS + Bandwidth(stops, off, cycle, speed, false).WidthS
+	off := append([]float64(nil), current...)
+	for i := 1; i < len(stops); i++ {
+		bestV, bestO := -1.0, off[i]
+		for o := 0.0; o < cycle; o++ {
+			off[i] = o
+			if v := score(stops[:i+1], off[:i+1]); v > bestV+1e-9 {
+				bestV, bestO = v, o
+			}
+		}
+		off[i] = bestO
 	}
-	best := score()
+	best := score(stops, off)
 	for pass := 0; pass < 4; pass++ {
 		improved := false
 		for i := 1; i < len(stops); i++ {
 			keep := off[i]
 			for o := 0.0; o < cycle; o++ {
 				off[i] = o
-				if v := score(); v > best+1e-9 {
+				if v := score(stops, off); v > best+1e-9 {
 					best, keep, improved = v, o, true
 				}
 			}
@@ -120,6 +134,9 @@ func Optimize(stops []Stop, cycle, speed float64) []float64 {
 		if !improved {
 			break
 		}
+	}
+	if score(stops, current) >= best {
+		return current
 	}
 	return off
 }

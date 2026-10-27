@@ -24,3 +24,25 @@ func TestBandwidth(t *testing.T) {
 		t.Fatalf("optimised offsets %v give %v + %v", off, out, in)
 	}
 }
+
+// TestOptimizeFindsABandFromNothing uses Strand Street, Cape Town: eight
+// one-way stops with short through greens, where no single offset change
+// from all-zero offsets opens a band. With every offset free, the band can
+// be as wide as the shortest green (15 s), less up to the 1 s offset step.
+func TestOptimizeFindsABandFromNothing(t *testing.T) {
+	w := func(ws ...[2]float64) [][2]float64 { return ws }
+	stops := []Stop{
+		{DistM: 0, Out: w([2]float64{35, 55})}, {DistM: 80, Out: w([2]float64{0, 20})},
+		{DistM: 146, Out: w([2]float64{20, 35})}, {DistM: 206, Out: w([2]float64{0, 15})},
+		{DistM: 367, Out: w([2]float64{30, 55})}, {DistM: 646, Out: w([2]float64{0, 20})},
+		{DistM: 770, Out: w([2]float64{0, 20}, [2]float64{25, 45})}, {DistM: 960, Out: w([2]float64{0, 15}, [2]float64{20, 35}, [2]float64{40, 55})},
+	}
+	speed := 50 / 3.6
+	if b := Bandwidth(stops, make([]float64, len(stops)), 60, speed, true); b.WidthS != 0 {
+		t.Fatalf("expected no band at zero offsets, got %v", b)
+	}
+	off := Optimize(stops, 60, speed)
+	if b := Bandwidth(stops, off, 60, speed, true); b.WidthS < 14 {
+		t.Fatalf("optimised offsets %v give only %v", off, b)
+	}
+}

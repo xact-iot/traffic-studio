@@ -48,7 +48,11 @@ func (e *Editor) Refresh(ctx context.Context, n *model.Network, osmPath string, 
 	step("rebase", "running", "")
 	basePath := filepath.Join(dir, "base.new.net.xml")
 	logPath := filepath.Join(dir, "netconvert-refresh.log")
-	if err := e.Tools.Run(ctx, "netconvert", importer.NetconvertArgs(e.Tools, n, dst, basePath), dir, logPath, 20*time.Minute); err != nil {
+	regionTypes, err := importer.WriteRegionTypes(dir, model.Profiles[n.Region])
+	if err != nil {
+		return nil, "", err
+	}
+	if err := e.Tools.Run(ctx, "netconvert", importer.NetconvertArgs(e.Tools, n, dst, basePath, regionTypes), dir, logPath, 20*time.Minute); err != nil {
 		os.Remove(basePath)
 		return nil, sumotools.Tail(logPath, 3000), fmt.Errorf("netconvert could not convert the new snapshot: %w", err)
 	}

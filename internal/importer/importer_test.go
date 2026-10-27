@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"traffic-studio/internal/model"
 	"traffic-studio/internal/osm"
 	"traffic-studio/internal/store"
+	"traffic-studio/internal/sumonet"
 	"traffic-studio/internal/sumotools"
 )
 
@@ -138,7 +140,7 @@ func TestImportPipeline(t *testing.T) {
 func TestNetconvertArgsClip(t *testing.T) {
 	tools := &sumotools.Tools{}
 	n := &model.Network{DrivingSide: "left", Area: model.Area{Type: "polygon", Ring: []geo.LonLat{{Lon: 1, Lat: 1}, {Lon: 2, Lat: 1}, {Lon: 2, Lat: 2}, {Lon: 1, Lat: 1}}}}
-	args := NetconvertArgs(tools, n, "in.osm", "out.net.xml")
+	args := NetconvertArgs(tools, n, "in.osm", "out.net.xml", "")
 	has := func(flag string) int {
 		for i, a := range args {
 			if a == flag {
@@ -153,6 +155,86 @@ func TestNetconvertArgsClip(t *testing.T) {
 	i := has("--keep-edges.in-geo-boundary")
 	if i < 0 || args[i+1] != "1.000000,1.000000,2.000000,1.000000,2.000000,2.000000" {
 		t.Fatalf("polygon clip: %v", args)
+	}
+}
+
+func TestWriteRegionTypes(t *testing.T) {
+	dir := t.TempDir()
+	path, err := WriteRegionTypes(dir, model.Profiles["za"])
+	if err != nil || path == "" {
+		t.Fatal(path, err)
+	}
+	b, _ := os.ReadFile(path)
+	for _, want := range []string{`id="highway.tertiary" speed="16.67"`, `id="highway.secondary" speed="16.67"`, `id="highway.primary_link" speed="16.67"`} {
+		if !strings.Contains(string(b), want) {
+			t.Fatalf("missing %s in\n%s", want, b)
+		}
+	}
+	if strings.Contains(string(b), "residential") || strings.Contains(string(b), "motorway") {
+		t.Fatalf("only rural-speed urban types should change:\n%s", b)
+	}
+	if path, err := WriteRegionTypes(dir, model.RegionProfile{}); path != "" || err != nil {
+		t.Fatal("a profile without an urban speed should write nothing", path, err)
+	}
+	args := NetconvertArgs(&sumotools.Tools{}, &model.Network{}, "in.osm", "out.net.xml", "region.typ.xml")
+	if i := strings.Join(args, " "); !strings.Contains(i, "--type-files region.typ.xml") {
+		t.Fatalf("region type file not passed: %v", args)
+	}
+}
+
+// TestRegionDefaultSpeed converts a small OSM file with the import options
+// and checks that untagged urban roads get the region's urban speed while
+// maxspeed tags and residential speeds are kept.
+func TestRegionDefaultSpeed(t *testing.T) {
+	tools, err := sumotools.Locate(os.Getenv("TRAFFIC_SUMO_BIN"))
+	if err != nil {
+		t.Skip("SUMO not installed")
+	}
+	if tools.Typemap("osmNetconvert.typ.xml") == "" {
+		t.Skip("SUMO typemaps not found")
+	}
+	dir := t.TempDir()
+	area := model.Area{Type: "bbox", Ring: []geo.LonLat{{Lon: 18.419, Lat: -33.921}, {Lon: 18.429, Lat: -33.918}}}
+	if err := area.Normalize(); err != nil {
+		t.Fatal(err)
+	}
+	n := &model.Network{DrivingSide: "left", Region: "za", Area: area}
+	regionTypes, err := WriteRegionTypes(dir, model.Profiles[n.Region])
+	if err != nil {
+		t.Fatal(err)
+	}
+	netPath := filepath.Join(dir, "network.net.xml")
+	osmPath, _ := filepath.Abs("../../testdata/osm/untagged-speeds.osm.xml")
+	if err := tools.Run(context.Background(), "netconvert", NetconvertArgs(tools, n, osmPath, netPath, regionTypes), dir, filepath.Join(dir, "netconvert.log"), time.Minute); err != nil {
+		t.Fatal(err, logOf(err))
+	}
+	net, err := sumonet.ReadFile(netPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]float64{
+		"Untagged Tertiary":    60,
+		"Untagged Secondary":   60,
+		"Tagged Secondary":     80,
+		"Untagged Residential": 50,
+	}
+	seen := map[string]bool{}
+	for _, e := range net.NormalEdges() {
+		kmh, ok := want[e.Name]
+		if !ok {
+			continue
+		}
+		seen[e.Name] = true
+		for _, l := range e.Lanes {
+			if got := l.Speed * 3.6; got < kmh-0.1 || got > kmh+0.1 {
+				t.Errorf("%s (%s) lane %s: %.1f km/h, want %.0f", e.Name, e.Type, l.ID, got, kmh)
+			}
+		}
+	}
+	for name := range want {
+		if !seen[name] {
+			t.Errorf("no edge named %q in the converted network (%d edges)", name, len(net.NormalEdges()))
+		}
 	}
 }
 

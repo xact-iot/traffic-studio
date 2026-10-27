@@ -74,3 +74,24 @@ func TestValidateCatchesErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestMergePatchKeepsEarlierRoadEdits(t *testing.T) {
+	name := "Bree Street"
+	base := &model.NetworkPatch{Edges: []model.EdgePatch{{ID: "e1", NumLanes: 2, Name: &name, Lanes: []model.LanePatch{{Index: 0, WidthM: 3.2}}}}}
+	got := MergePatch(base, model.NetworkPatch{Edges: []model.EdgePatch{{ID: "e1", SpeedMS: 11.11, Lanes: []model.LanePatch{{Index: 0, Allow: []string{"bus"}}, {Index: 1, WidthM: 3.2}}}}})
+	e := got.Edges[0]
+	if len(got.Edges) != 1 || e.NumLanes != 2 || e.SpeedMS != 11.11 || e.Name == nil || *e.Name != name {
+		t.Fatalf("road fields not merged: %+v", e)
+	}
+	if len(e.Lanes) != 2 || e.Lanes[0].WidthM != 3.2 || strings.Join(e.Lanes[0].Allow, " ") != "bus" || e.Lanes[1].WidthM != 3.2 {
+		t.Fatalf("lane edits not merged: %+v", e.Lanes)
+	}
+	if base.Edges[0].SpeedMS != 0 || len(base.Edges[0].Lanes) != 1 {
+		t.Fatalf("base patch was modified: %+v", base.Edges[0])
+	}
+	// Reducing the lane count drops edits of lanes that no longer exist.
+	got = MergePatch(got, model.NetworkPatch{Edges: []model.EdgePatch{{ID: "e1", NumLanes: 1}}})
+	if e := got.Edges[0]; e.NumLanes != 1 || len(e.Lanes) != 1 || e.Lanes[0].Index != 0 {
+		t.Fatalf("lane edits beyond the lane count kept: %+v", e)
+	}
+}

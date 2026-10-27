@@ -209,21 +209,24 @@ func detectorUnchanged(old []model.Detector, d model.Detector) bool {
 
 // ---- Network patches (NET-01..05) ----
 
-// MergePatch adds edits to a cumulative patch; later edits of the same
-// object replace earlier ones.
+// MergePatch adds edits to a cumulative patch. An edit of a road already in
+// the patch updates only the fields it sets, since editors send just what
+// changed: a later speed change must not undo an earlier lane count.
+// Junction edits replace earlier ones.
 func MergePatch(base *model.NetworkPatch, add model.NetworkPatch) *model.NetworkPatch {
 	out := &model.NetworkPatch{}
 	if base != nil {
 		*out = *base
+		out.Edges = append([]model.EdgePatch(nil), base.Edges...)
 	}
 	for _, ep := range add.Edges {
-		replaced := false
+		merged := false
 		for i := range out.Edges {
 			if out.Edges[i].ID == ep.ID {
-				out.Edges[i], replaced = ep, true
+				out.Edges[i], merged = mergeEdgePatch(out.Edges[i], ep), true
 			}
 		}
-		if !replaced {
+		if !merged {
 			out.Edges = append(out.Edges, ep)
 		}
 	}
@@ -249,6 +252,51 @@ func MergePatch(base *model.NetworkPatch, add model.NetworkPatch) *model.Network
 		out.Connections = append(kept, cp)
 	}
 	return out
+}
+
+// mergeEdgePatch overlays the fields set in b on a; lanes merge by index.
+func mergeEdgePatch(a, b model.EdgePatch) model.EdgePatch {
+	if b.NumLanes > 0 {
+		a.NumLanes = b.NumLanes
+	}
+	if b.SpeedMS > 0 {
+		a.SpeedMS = b.SpeedMS
+	}
+	if b.Name != nil {
+		a.Name = b.Name
+	}
+	if b.Priority != nil {
+		a.Priority = b.Priority
+	}
+	lanes := append([]model.LanePatch(nil), a.Lanes...)
+	for _, lb := range b.Lanes {
+		found := false
+		for i := range lanes {
+			if lanes[i].Index == lb.Index {
+				found = true
+				if lb.WidthM > 0 {
+					lanes[i].WidthM = lb.WidthM
+				}
+				if len(lb.Allow) > 0 {
+					lanes[i].Allow = lb.Allow
+				}
+			}
+		}
+		if !found {
+			lanes = append(lanes, lb)
+		}
+	}
+	// Edits of lanes a later lane count removed would make netconvert fail.
+	a.Lanes = lanes[:0]
+	for _, l := range lanes {
+		if a.NumLanes == 0 || l.Index < a.NumLanes {
+			a.Lanes = append(a.Lanes, l)
+		}
+	}
+	if len(a.Lanes) == 0 {
+		a.Lanes = nil
+	}
+	return a
 }
 
 func attr(name, value string) xml.Attr { return xml.Attr{Name: xml.Name{Local: name}, Value: value} }

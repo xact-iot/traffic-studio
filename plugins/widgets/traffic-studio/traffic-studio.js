@@ -220,7 +220,13 @@
       map.on('zoomend', showZoom);
       try { this.restore = JSON.parse(sessionStorage.getItem(this.storageKey) || 'null'); } catch { this.restore = null; }
       this.savedView = this.restore?.view || null;
-      this.baseRenderer = L.canvas({ padding: 0.3 });
+      // Roads, intersections and detectors share one canvas in their own
+      // pane. A canvas takes every click over its whole area, so with two
+      // canvases only the top one's layers could be clicked (which one
+      // depended on whether an import area had been drawn first). In one
+      // canvas the markers, drawn after the roads, win where they overlap.
+      map.createPane('ts-network').style.zIndex = 410;
+      this.baseRenderer = L.canvas({ padding: 0.3, pane: 'ts-network' });
       this.networkLayer = L.layerGroup().addTo(map);
       this.junctionLayer = L.layerGroup().addTo(map);
       this.detectorLayer = L.layerGroup().addTo(map);
@@ -333,14 +339,14 @@
       this.junctionMarkers = new Map();
       for (const j of g.junctions || []) {
         const info = this.intersections.find(x => x.tl_id === j.tl);
-        const m = L.circleMarker([j.lat, j.lon], { radius: 7, color: '#0f172a', weight: 1.5, fillColor: info && !info.controllable ? '#9ca3af' : '#22c55e', fillOpacity: 0.9 });
+        const m = L.circleMarker([j.lat, j.lon], { renderer: this.baseRenderer, radius: 7, color: '#0f172a', weight: 1.5, fillColor: info && !info.controllable ? '#9ca3af' : '#22c55e', fillOpacity: 0.9 });
         m.bindTooltip(esc(j.name), { direction: 'top' });
         m.on('click', ev => { L.DomEvent.stopPropagation(ev); if (this.onPick('intersection', j.tl)) return; this.select({ kind: 'intersection', tl: j.tl }); });
         m.addTo(this.junctionLayer);
         this.junctionMarkers.set(j.tl, m);
       }
       for (const d of g.detectors || []) {
-        const m = L.circleMarker([d.lat, d.lon], { radius: 3, color: d.purpose === 'stop_line' ? '#0ea5e9' : '#6366f1', weight: 1, fillOpacity: 0.7 });
+        const m = L.circleMarker([d.lat, d.lon], { renderer: this.baseRenderer, radius: 3, color: d.purpose === 'stop_line' ? '#0ea5e9' : '#6366f1', weight: 1, fillOpacity: 0.7 });
         m.bindTooltip(`${esc(d.name)}<br>${d.type === 'e2' ? 'Stop-line detector' : 'Advance loop'}`);
         m.on('click', ev => { L.DomEvent.stopPropagation(ev); this.onPick('detector', d); });
         m.addTo(this.detectorLayer);

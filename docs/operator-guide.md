@@ -136,7 +136,36 @@ data/<tenant>/<scope>/uploads/
 
 The database holds all configuration: networks, versions, intersections, scenarios with every revision, runs, events and the audit log. Files can be regenerated from it and the OSM source, except run outputs.
 
-**Backup:** stop the service, then copy the database and `TRAFFIC_DATA_DIR`. For SQLite, the `.db`, `-wal` and `-shm` files belong together.
+**Backup:** run `traffic-studio backup` while the service is running. It reads the database in one consistent snapshot and then copies the data directory, into a single `.tar.gz` archive. The database is stored as CSV tables, not as a database file, so a backup from SQLite can be restored to PostgreSQL and the other way round.
+
+```bash
+./start-traffic-studio.sh backup -o /var/backups/traffic-studio
+```
+
+The start script loads `.env`, so the command uses the service's `TRAFFIC_DATABASE_URL` and `TRAFFIC_DATA_DIR`. It writes `traffic-backup-<UTC time>.tar.gz` and a matching `.sha256` file, then deletes the oldest backups in that directory beyond `-keep` (default 7; `0` keeps all). On success it prints the archive path and its SHA-256 on standard output, for a following step that copies the backup to another machine. `-database-only` leaves out the data directory.
+
+| Included | Left out |
+|---|---|
+| All tables: networks, versions, intersections, scenarios and revisions, runs and events, audit log, adapters (with key hashes), batches, comparisons, incident templates, promotions | The `schema_migrations` table; the archive records the schema version instead |
+| `source/` (the imported OSM extract, which cannot be downloaded again unchanged), `versions/`, `demand/`, `uploads/` | Raw `outputs/` of runs that are not pinned. Their manifest, log and aggregated results are kept, so after a restore they look like runs whose outputs were purged. Pin a run to keep its outputs in backups. |
+| Raw `outputs/` of pinned runs | `packages/` (export again), `*.tmp` files, `.pre-restore-*` directories |
+
+The archive holds adapter key hashes, so store it as carefully as the database. If a network is deleted while a backup runs, the backup finishes with a `warning:` line and lists the missing files in the archive's `manifest.json`; the next backup is complete again.
+
+**Restore:** stop the service, then run:
+
+```bash
+./start-traffic-studio.sh restore -confirm /var/backups/traffic-studio/traffic-backup-20261026T020000Z.tar.gz
+```
+
+- The archive's SHA-256 is checked against the `.sha256` file next to it, or against `-sha256 <hex>`. Restore refuses a damaged archive, one written by a newer release, and runs only when nothing is listening on `TRAFFIC_LISTEN_ADDR`.
+- The target is whatever `TRAFFIC_DATABASE_URL` points to, SQLite or PostgreSQL. A PostgreSQL database must exist; restore creates the tables.
+- Before changing anything, restore saves the current database as a backup archive (`database.tar.gz`) and moves the current contents of the data directory, both into `TRAFFIC_DATA_DIR/.pre-restore-<UTC time>/`. Delete that directory once the restored system has been checked.
+- A backup from an older release is restored with its own schema and then migrated to the current one.
+
+After a restore, start the service, check `/ready`, and open a network, a scenario and a pinned run's results. Test a restore into a scratch installation (a different `TRAFFIC_DATABASE_URL`, `TRAFFIC_DATA_DIR` and `TRAFFIC_LISTEN_ADDR`) regularly and after upgrades.
+
+Keep `.env` (NATS password, `CAP_ADAPTER_KEY`) in a secret store; it is not part of the backup.
 
 **Upgrade:**
 1. Back up.

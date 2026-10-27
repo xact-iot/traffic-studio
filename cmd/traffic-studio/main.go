@@ -36,6 +36,16 @@ import (
 var version = "0.1.0-dev"
 
 func main() {
+	if len(os.Args) > 1 {
+		commands := map[string]func([]string) error{"backup": runBackup, "restore": runRestore}
+		if cmd, ok := commands[os.Args[1]]; ok {
+			if err := cmd(os.Args[2:]); err != nil {
+				fmt.Fprintf(os.Stderr, "traffic-studio %s: %v\n", os.Args[1], err)
+				os.Exit(1)
+			}
+			return
+		}
+	}
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
 	if *showVersion {

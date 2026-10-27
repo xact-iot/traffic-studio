@@ -48,17 +48,32 @@ type dbtx interface {
 
 // Open connects and applies migrations.
 func Open(ctx context.Context, dsn string) (*Store, error) {
+	db, postgres, err := OpenRaw(ctx, dsn)
+	if err != nil {
+		return nil, err
+	}
+	s := &Store{db: db, root: db, postgres: postgres}
+	if err := s.migrate(ctx); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+// OpenRaw connects without applying migrations, for backup and restore. It
+// reports whether the database is PostgreSQL.
+func OpenRaw(ctx context.Context, dsn string) (*sql.DB, bool, error) {
 	var (
-		db  *sql.DB
-		err error
-		s   = &Store{}
+		db       *sql.DB
+		err      error
+		postgres bool
 	)
 	switch {
 	case strings.HasPrefix(dsn, "sqlite:"):
 		path := strings.TrimPrefix(dsn, "sqlite:")
 		if path != ":memory:" {
 			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-				return nil, err
+				return nil, false, err
 			}
 		}
 		db, err = sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)")
@@ -67,23 +82,18 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 		}
 	case strings.HasPrefix(dsn, "postgres://"), strings.HasPrefix(dsn, "postgresql://"):
 		db, err = sql.Open("pgx", dsn)
-		s.postgres = true
+		postgres = true
 	default:
-		return nil, errors.New("unsupported database URL")
+		return nil, false, errors.New("unsupported database URL")
 	}
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	s.db, s.root = db, db
 	if err := db.PingContext(ctx); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("database unavailable: %w", err)
+		return nil, false, fmt.Errorf("database unavailable: %w", err)
 	}
-	if err := s.migrate(ctx); err != nil {
-		db.Close()
-		return nil, err
-	}
-	return s, nil
+	return db, postgres, nil
 }
 
 func (s *Store) Close() error { return s.root.Close() }
@@ -173,18 +183,46 @@ var migrations = []string{
 }
 
 func (s *Store) migrate(ctx context.Context) error {
-	if _, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)`); err != nil {
+	return MigrateTo(ctx, s.root, s.postgres, len(migrations))
+}
+
+// SchemaVersion is the schema version this release migrates to.
+func SchemaVersion() int { return len(migrations) }
+
+// CurrentVersion returns the schema version of db, 0 for an empty database.
+func CurrentVersion(ctx context.Context, db *sql.DB, postgres bool) (int, error) {
+	var exists bool
+	q := `SELECT COUNT(*) > 0 FROM sqlite_master WHERE type='table' AND name='schema_migrations'`
+	if postgres {
+		q = `SELECT COUNT(*) > 0 FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='schema_migrations'`
+	}
+	if err := db.QueryRowContext(ctx, q).Scan(&exists); err != nil || !exists {
+		return 0, err
+	}
+	var current int
+	err := db.QueryRowContext(ctx, `SELECT COALESCE(MAX(version),0) FROM schema_migrations`).Scan(&current)
+	return current, err
+}
+
+// MigrateTo applies migrations up to and including version target. Restore
+// uses it to rebuild the schema a backup was taken with before loading data.
+func MigrateTo(ctx context.Context, db *sql.DB, postgres bool, target int) error {
+	if target < 0 || target > len(migrations) {
+		return fmt.Errorf("database schema version %d is newer than this release (%d); upgrade the service", target, len(migrations))
+	}
+	if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)`); err != nil {
 		return fmt.Errorf("create migrations table: %w", err)
 	}
 	var current int
-	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(version),0) FROM schema_migrations`).Scan(&current); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT COALESCE(MAX(version),0) FROM schema_migrations`).Scan(&current); err != nil {
 		return err
 	}
 	if current > len(migrations) {
 		return fmt.Errorf("database schema version %d is newer than this release (%d); upgrade the service", current, len(migrations))
 	}
-	for i := current; i < len(migrations); i++ {
-		tx, err := s.root.BeginTx(ctx, nil)
+	insert := (&Store{postgres: postgres}).q(`INSERT INTO schema_migrations(version, applied_at) VALUES(?, ?)`)
+	for i := current; i < target; i++ {
+		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
 			return err
 		}
@@ -192,7 +230,7 @@ func (s *Store) migrate(ctx context.Context) error {
 			tx.Rollback()
 			return fmt.Errorf("migration %d: %w", i+1, err)
 		}
-		if _, err := tx.ExecContext(ctx, s.q(`INSERT INTO schema_migrations(version, applied_at) VALUES(?, ?)`), i+1, now()); err != nil {
+		if _, err := tx.ExecContext(ctx, insert, i+1, now()); err != nil {
 			tx.Rollback()
 			return err
 		}

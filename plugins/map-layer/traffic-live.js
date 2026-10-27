@@ -356,10 +356,13 @@
         const want = String(this.config.network || '').trim().toLowerCase();
         const net = nets.find(n => n.name.toLowerCase() === want || n.id === this.config.network || n.device_name.toLowerCase() === want) || (want ? null : nets[0]);
         if (!net) return;
-        if (!this.geometry || this.netId !== net.id) {
-          const res = await this.api.rest(`/api/v1/networks/${net.id}/geometry`);
+        // Reload after a publish; the versioned URL keeps the cached
+        // response of an older version from being reused.
+        if (!this.geometry || this.netId !== net.id || this.netVersion !== net.active_version) {
+          const res = await this.api.rest(`/api/v1/networks/${net.id}/geometry${net.active_version ? `?version=${net.active_version}` : ''}`);
           this.geometry = await res.json();
           this.netId = net.id;
+          this.netVersion = net.active_version;
         }
         const st = await this.api.call('get_status');
         const run = (st.sessions || []).find(s => s.network_id === net.id && (s.state === 'running' || s.state === 'paused'));

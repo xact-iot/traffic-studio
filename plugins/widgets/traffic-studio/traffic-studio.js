@@ -316,7 +316,11 @@
     }
     async loadGeometry(fit) {
       try {
-        const res = await this.api.rest(`/api/v1/networks/${this.network.id}/geometry`);
+        // Ask for the version explicitly: the response is cached for an hour,
+        // so an unversioned URL would keep showing the version that was
+        // active before a publish. Published versions never change.
+        const v = this.network.active_version;
+        const res = await this.api.rest(`/api/v1/networks/${this.network.id}/geometry${v ? `?version=${v}` : ''}`);
         this.geometry = await res.json();
         const ints = await this.api.call('list_intersections', { network_id: this.network.id });
         this.intersections = ints.intersections || [];

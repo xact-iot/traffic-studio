@@ -81,6 +81,16 @@ class Tutorial {
     const b = await target.boundingBox();
     return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
   }
+  // A point on an SVG path's stroke (its bounding box centre may miss a
+  // curved path), as a page coordinate.
+  async onPath(target, frac = 0.6) {
+    await target.waitFor({ state: 'visible', timeout: 30000 });
+    await target.scrollIntoViewIfNeeded();
+    return target.evaluate((el, f) => {
+      const p = el.getPointAtLength(el.getTotalLength() * f), m = el.getScreenCTM();
+      return { x: m.a * p.x + m.c * p.y + m.e, y: m.b * p.x + m.d * p.y + m.f };
+    }, frac);
+  }
   async latLng(lat, lon) {
     return this.eval((w, [lat, lon]) => {
       const p = w.map.latLngToContainerPoint([lat, lon]), r = w.map.getContainer().getBoundingClientRect();

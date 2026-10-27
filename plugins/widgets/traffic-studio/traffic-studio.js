@@ -306,7 +306,9 @@
       try {
         this.detail = await this.api.call('get_network', { id: id || this.network.id });
         this.network = this.detail.network;
-        if (!quiet) this.renderAll(); else { this.renderTree(); this.renderInspector(); }
+        // Menus depend on the runs too (Results explorer, Compare runs), so
+        // a quiet refresh after a run ends must redraw them as well.
+        if (!quiet) this.renderAll(); else { this.renderTree(); this.renderInspector(); this.renderMenu(); }
       } catch (e) { this.flash(e.message, true); }
     }
     closeNetwork() {
@@ -336,7 +338,7 @@
       this.edgeIdx = null;
       this.edgeLines = g.edges.map((e, i) => {
         const line = L.polyline(e.shape.map(p => [p[1], p[0]]), { renderer: this.baseRenderer, color: '#64748b', weight: 2, opacity: 0.55, interactive: true });
-        line.on('click', ev => { L.DomEvent.stopPropagation(ev); if (this.onPick('edge', i)) return; this.select({ kind: 'edge', index: i }); });
+        line.on('click', ev => this.layerClick(ev, 'edge', i, () => this.select({ kind: 'edge', index: i })));
         line.addTo(this.networkLayer);
         return line;
       });
@@ -345,14 +347,14 @@
         const info = this.intersections.find(x => x.tl_id === j.tl);
         const m = L.circleMarker([j.lat, j.lon], { renderer: this.baseRenderer, radius: 7, color: '#0f172a', weight: 1.5, fillColor: info && !info.controllable ? '#9ca3af' : '#22c55e', fillOpacity: 0.9 });
         m.bindTooltip(esc(j.name), { direction: 'top' });
-        m.on('click', ev => { L.DomEvent.stopPropagation(ev); if (this.onPick('intersection', j.tl)) return; this.select({ kind: 'intersection', tl: j.tl }); });
+        m.on('click', ev => this.layerClick(ev, 'intersection', j.tl, () => this.select({ kind: 'intersection', tl: j.tl })));
         m.addTo(this.junctionLayer);
         this.junctionMarkers.set(j.tl, m);
       }
       for (const d of g.detectors || []) {
         const m = L.circleMarker([d.lat, d.lon], { renderer: this.baseRenderer, radius: 3, color: d.purpose === 'stop_line' ? '#0ea5e9' : '#6366f1', weight: 1, fillOpacity: 0.7 });
         m.bindTooltip(`${esc(d.name)}<br>${d.type === 'e2' ? 'Stop-line detector' : 'Advance loop'}`);
-        m.on('click', ev => { L.DomEvent.stopPropagation(ev); this.onPick('detector', d); });
+        m.on('click', ev => this.layerClick(ev, 'detector', d));
         m.addTo(this.detectorLayer);
       }
       this.styleNetwork(); this.updateZoomLayers();
@@ -461,17 +463,34 @@
         return;
       }
       if (this.tool) return;
-      // Select a vehicle by proximity.
-      if (this.live && this.map.getZoom() >= VEHICLE_ZOOM) {
-        const now = performance.now(), here = this.map.latLngToContainerPoint(e.latlng);
-        let best = null, bestD = 12;
-        for (const [k, v] of this.live.vehicles) {
-          const p = this.live.position(v), q = this.map.latLngToContainerPoint([p.lat, p.lon]);
-          const d = q.distanceTo(here);
-          if (d < bestD) { best = k; bestD = d; }
-        }
-        if (best !== null) { this.select({ kind: 'vehicle', key: best }); return; }
+      this.selectVehicleAt(e.latlng);
+    }
+    // Selects the vehicle nearest a click (within 12 px), if any.
+    selectVehicleAt(latlng) {
+      if (!this.live || this.map.getZoom() < VEHICLE_ZOOM) return false;
+      const here = this.map.latLngToContainerPoint(latlng);
+      let best = null, bestD = 12;
+      for (const [k, v] of this.live.vehicles) {
+        const p = this.live.position(v), q = this.map.latLngToContainerPoint([p.lat, p.lon]);
+        const d = q.distanceTo(here);
+        if (d < bestD) { best = k; bestD = d; }
       }
+      if (best === null) return false;
+      this.select({ kind: 'vehicle', key: best });
+      return true;
+    }
+    // Clicks on roads, intersections and detectors stop there, so the map's
+    // own click (drawing an area, picking a vehicle) never runs. Give the
+    // drawing tool the click first; pick modes come next (onPick), then a
+    // vehicle near the click, then the clicked object itself.
+    layerClick(ev, kind, data, select) {
+      window.L.DomEvent.stopPropagation(ev);
+      if (this.tool) { this.onMapClick(ev); return; }
+      if (this.onPick(kind, data)) return;
+      // A vehicle on a road or detector is the more specific target; the
+      // intersection marker is chosen deliberately, so it wins.
+      if (kind !== 'intersection' && this.selectVehicleAt(ev.latlng)) return;
+      select?.();
     }
     finishPolygon() {
       const pts = this.polyPoints;

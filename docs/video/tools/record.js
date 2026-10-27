@@ -179,7 +179,12 @@ class Tutorial {
   }
   // Pauses the capture until `check()` returns true, then shows how much
   // time was cut.
+  // Waits until the video reaches `t` seconds (paused capture does not count).
+  async untilVideo(t) { while (this.capture.rel() < t) await sleep(20); }
   async skipUntil(check, { poll = 1000, timeout = 15 * 60000 } = {}) {
+    // Let the current line finish first: a cut mid-sentence would let the
+    // next line start over its end.
+    await this.untilVideo(this.speechEnd || 0);
     const t0 = Date.now();
     await this.capture.pause();
     while (!(await check())) {
@@ -272,14 +277,21 @@ async function record(episodeFile, durationsFile, outdir) {
     const len = step.say ? durations[step.id] : 0;
     if (step.say) { clips.push({ id: step.id, at, duration: len }); texts[step.id] = step.say; }
     process.stderr.write(`  ${step.id} at ${at.toFixed(1)}s (${len.toFixed(1)}s narration)\n`);
-    const spoken = sleep((len + (step.say ? GAP : 0)) * 1000);
-    if (step.after) await spoken;
+    // Narration is timed on the video's clock, so time cut by skipUntil
+    // does not count as spoken.
+    t.speechEnd = at + len;
+    const end = at + len + (step.say ? GAP : 0);
+    if (step.after) await t.untilVideo(end);
     if (step.do) await step.do(t);
-    await spoken;
+    await t.untilVideo(end);
     if (step.hold) await sleep(step.hold);
   }
   await sleep(500);
   await capture.stop();
+  for (let i = 1; i < clips.length; i++) {
+    const prev = clips[i - 1];
+    if (prev.at + prev.duration > clips[i].at + 0.01) throw new Error(`Narration ${prev.id} overlaps ${clips[i].id}.`);
+  }
   await browser.close();
   const end = capture.frames.length ? Math.max(capture.rel(), capture.frames[capture.frames.length - 1].t + 0.5) : capture.rel();
   // ffconcat: each frame lasts until the next one.

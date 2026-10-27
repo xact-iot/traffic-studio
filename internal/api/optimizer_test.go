@@ -42,7 +42,9 @@ func TestOptimizer(t *testing.T) {
 			ids = append(ids, in.ID)
 		}
 	}
-	b := ok("start_optimizer", map[string]any{"scenario_id": e.Network.DefaultScenario, "intersections": ids, "cycles": []float64{60, 120}, "seeds": []int64{1}})
+	// No intersections given: the sweep covers every controllable one, as
+	// the widget's "all controllable intersections" asks.
+	b := ok("start_optimizer", map[string]any{"scenario_id": e.Network.DefaultScenario, "cycles": []float64{60, 120}, "seeds": []int64{1}})
 	deadline := time.Now().Add(6 * time.Minute)
 	for {
 		got, _ := e.Store.GetBatch(ctx, "default", "default", b["id"].(string))

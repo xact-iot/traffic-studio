@@ -2421,7 +2421,7 @@
       const r = w.result;
       if (!r) return form;
       const b = r.batch;
-      const rows = r.rows.map((x, i) => `<tr ${i === 0 ? 'class="sel"' : ''}><td>${esc(x.variant)}</td><td>${esc(x.params)}</td><td><b>${fmt(x.mean, 1)}</b> ± ${fmt(x.ci95, 1)}</td><td>${x.variant === 'base' ? '' : `<span class="${(r.lower_is_better ? x.vs_base_pct < 0 : x.vs_base_pct > 0) ? 'good' : 'warn'}">${x.vs_base_pct > 0 ? '+' : ''}${fmt(x.vs_base_pct, 1)}%</span>${x.p < 0.05 ? ' *' : ''}`}</td><td>${x.runs}</td>
+      const rows = (r.rows || []).map((x, i) => `<tr ${i === 0 ? 'class="sel"' : ''}><td>${esc(x.variant)}</td><td>${esc(x.params)}</td><td><b>${fmt(x.mean, 1)}</b> ± ${fmt(x.ci95, 1)}</td><td>${x.variant === 'base' ? '' : `<span class="${(r.lower_is_better ? x.vs_base_pct < 0 : x.vs_base_pct > 0) ? 'good' : 'warn'}">${x.vs_base_pct > 0 ? '+' : ''}${fmt(x.vs_base_pct, 1)}%</span>${x.p < 0.05 ? ' *' : ''}`}</td><td>${x.runs}</td>
         <td>${x.variant !== 'base' && this.can('engineer') ? `<button data-act="opt-apply" data-id="${esc(x.variant)}">Apply to draft</button>` : ''}</td></tr>`).join('');
       return form + `<div class="ts-subh">${esc(b.name)}: ${esc(b.state)} (${b.done}/${b.total} runs${b.remaining_s ? `, about ${fmt(b.remaining_s / 60)} min left` : ''})</div>
         <div class="ts-progress"><i style="width:${b.total ? b.done / b.total * 100 : 0}%"></i></div>

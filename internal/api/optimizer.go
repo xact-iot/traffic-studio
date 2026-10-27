@@ -104,6 +104,15 @@ func (s *Service) startOptimizer(ctx context.Context, c Caller, raw json.RawMess
 		return nil, err
 	}
 	var inters []*model.Intersection
+	if len(p.Intersections) == 0 && p.CorridorID == "" {
+		// No selection: every controllable intersection (the widget's
+		// "all controllable intersections").
+		for i := range all {
+			if all[i].Controllable && len(all[i].Plans) > 0 {
+				inters = append(inters, &all[i])
+			}
+		}
+	}
 	for _, id := range p.Intersections {
 		for i := range all {
 			if all[i].ID == id && all[i].Controllable && len(all[i].Plans) > 0 {
@@ -244,7 +253,7 @@ func (s *Service) optimizerResults(ctx context.Context, c Caller, raw json.RawMe
 	}
 	base := vals["base"]
 	bm, _ := kpi.MeanCI(base)
-	var rows []row
+	rows := []row{} // [] rather than null before any run has finished
 	for _, va := range b.Variants {
 		v := vals[va.Name]
 		if len(v) == 0 {
@@ -295,7 +304,7 @@ func (s *Service) applyOptimizer(ctx context.Context, c Caller, raw json.RawMess
 	if err != nil {
 		return nil, err
 	}
-	changed := 0
+	var edited []model.Intersection
 	for _, in := range inters {
 		pl, ok := plans[in.ID]
 		if !ok {
@@ -311,11 +320,14 @@ func (s *Service) applyOptimizer(ctx context.Context, c Caller, raw json.RawMess
 		if !replaced {
 			in.Plans = append([]model.Plan{pl}, in.Plans...)
 		}
-		if _, err := s.Editor.SaveIntersection(ctx, n, in, in.Verified, model.Profiles[n.Region].Timing); err != nil {
-			return nil, editErr(err)
-		}
-		changed++
+		edited = append(edited, in)
 	}
+	// All or nothing: a problem at one intersection must not leave the
+	// draft with only some of the plans.
+	if _, err := s.Editor.SaveIntersections(ctx, n, edited, model.Profiles[n.Region].Timing); err != nil {
+		return nil, editErr(err)
+	}
+	changed := len(edited)
 	s.audit(ctx, c, "apply_optimizer", b.ID, "ok", fmt.Sprintf("%s to %d intersections (draft %d)", p.Variant, changed, n.DraftVersion))
 	return map[string]any{"changed": changed, "draft_version": n.DraftVersion}, nil
 }

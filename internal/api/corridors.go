@@ -224,7 +224,7 @@ func (s *Service) applyOffsets(ctx context.Context, c Caller, raw json.RawMessag
 	if err != nil {
 		return nil, err
 	}
-	changed := 0
+	var edited []model.Intersection
 	for _, in := range inters {
 		off, ok := p.Offsets[in.ID]
 		if !ok || len(in.Plans) == 0 {
@@ -235,11 +235,13 @@ func (s *Service) applyOffsets(ctx context.Context, c Caller, raw json.RawMessag
 			pl = &in.Plans[0]
 		}
 		pl.OffsetS = math.Round(off)
-		if _, err := s.Editor.SaveIntersection(ctx, n, in, in.Verified, model.Profiles[n.Region].Timing); err != nil {
-			return nil, editErr(err)
-		}
-		changed++
+		edited = append(edited, in)
 	}
+	// All or nothing, so a corridor never ends up half coordinated.
+	if _, err := s.Editor.SaveIntersections(ctx, n, edited, model.Profiles[n.Region].Timing); err != nil {
+		return nil, editErr(err)
+	}
+	changed := len(edited)
 	s.audit(ctx, c, "apply_offsets", n.ID, "ok", fmt.Sprintf("%d intersections, draft %d", changed, n.DraftVersion))
 	return map[string]any{"changed": changed, "draft_version": n.DraftVersion}, nil
 }

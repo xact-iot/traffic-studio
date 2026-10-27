@@ -40,6 +40,23 @@ func TestDraftWorkflow(t *testing.T) {
 	if !saved.Verified || n.DraftVersion != 2 {
 		t.Fatalf("verified %v draft %d", saved.Verified, n.DraftVersion)
 	}
+	// Several intersections save as one change: one invalid edit refuses
+	// them all, so the valid one is not saved either.
+	ok2 := other
+	ok2.Name = "Saved only with its partner"
+	broken := ed1
+	broken.Stages = append([]model.Stage(nil), ed1.Stages...)
+	broken.Stages[0].Groups = nil
+	if _, err := ed.SaveIntersections(ctx, n, []model.Intersection{ok2, broken}, model.Profiles["za"].Timing); err == nil || !strings.Contains(err.Error(), "no signal groups") {
+		t.Fatalf("batch with an invalid edit: %v", err)
+	}
+	dv, _ := e.Store.GetVersion(ctx, n.ID, n.DraftVersion)
+	dints, _ := e.Store.ListIntersections(ctx, dv.ID)
+	for _, in := range dints {
+		if in.Name == ok2.Name {
+			t.Fatal("part of a refused batch was saved")
+		}
+	}
 	// An invalid edit is refused with reasons.
 	bad := ed1
 	bad.Stages = append([]model.Stage(nil), ed1.Stages...)

@@ -2,6 +2,7 @@ package editor
 
 import (
 	"compress/gzip"
+	"math"
 	"os"
 	"strings"
 	"testing"
@@ -93,5 +94,34 @@ func TestMergePatchKeepsEarlierRoadEdits(t *testing.T) {
 	got = MergePatch(got, model.NetworkPatch{Edges: []model.EdgePatch{{ID: "e1", NumLanes: 1}}})
 	if e := got.Edges[0]; e.NumLanes != 1 || len(e.Lanes) != 1 || e.Lanes[0].Index != 0 {
 		t.Fatalf("lane edits beyond the lane count kept: %+v", e)
+	}
+}
+
+func TestFitDetectorsKeepsDetectorsOnTheirLane(t *testing.T) {
+	net := fixture(t)
+	var lane *sumonet.Lane
+	for _, l := range net.Lanes {
+		if !strings.HasPrefix(l.ID, ":") && l.Length > 30 {
+			lane = l
+			break
+		}
+	}
+	dets := []model.Detector{
+		{ID: "fits", Lane: lane.ID, PosM: 5, LengthM: 10},
+		{ID: "overhangs", Lane: lane.ID, PosM: lane.Length - 15, LengthM: 20},
+		{ID: "loop past the end", Lane: lane.ID, PosM: lane.Length + 2},
+		{ID: "longer than the lane", Lane: lane.ID, PosM: 0, LengthM: lane.Length + 5},
+	}
+	got := fitDetectors(net, dets)
+	if got[0] != dets[0] {
+		t.Fatalf("a detector that fits was changed: %+v", got[0])
+	}
+	for _, d := range got[1:] {
+		if d.PosM < 0 || d.PosM+d.LengthM > lane.Length+0.01 {
+			t.Fatalf("%s still does not fit on a %.1f m lane: pos %.1f length %.1f", d.ID, lane.Length, d.PosM, d.LengthM)
+		}
+	}
+	if got[1].LengthM != 20 || math.Abs(got[1].PosM+got[1].LengthM-(lane.Length-0.5)) > 0.06 {
+		t.Fatalf("an overhanging stop-line zone should keep its length and end 0.5 m before the lane end: %+v", got[1])
 	}
 }

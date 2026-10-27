@@ -145,6 +145,18 @@ func (e *Editor) writeDerived(n *model.Network, v *model.NetworkVersion, net *su
 // be edited here; green states are derived from the groups. confirm marks
 // the intersection as reviewed.
 func (e *Editor) SaveIntersection(ctx context.Context, n *model.Network, edited model.Intersection, confirm bool, minimums model.TimingDefaults) (*model.Intersection, error) {
+	edited.Verified = confirm
+	saved, err := e.SaveIntersections(ctx, n, []model.Intersection{edited}, minimums)
+	if err != nil {
+		return nil, err
+	}
+	return &saved[0], nil
+}
+
+// SaveIntersections stores several edited intersections in the draft as one
+// change: all of them are validated first, and nothing is saved unless all
+// are valid. Each keeps the Verified flag it is given.
+func (e *Editor) SaveIntersections(ctx context.Context, n *model.Network, edited []model.Intersection, minimums model.TimingDefaults) ([]model.Intersection, error) {
 	defer e.lock(n.ID)()
 	v, inters, err := e.Draft(ctx, n)
 	if err != nil {
@@ -154,48 +166,87 @@ func (e *Editor) SaveIntersection(ctx context.Context, n *model.Network, edited 
 	if err != nil {
 		return nil, err
 	}
-	idx := -1
-	for i := range inters {
-		if inters[i].ID == edited.ID {
-			idx = i
+	var saved []model.Intersection
+	var problems []string
+	for _, ed := range edited {
+		idx := -1
+		for i := range inters {
+			if inters[i].ID == ed.ID {
+				idx = i
+			}
 		}
+		if idx < 0 {
+			return nil, store.ErrNotFound
+		}
+		cur := inters[idx]
+		in := cur
+		in.Name, in.ExternalRef = strings.TrimSpace(ed.Name), strings.TrimSpace(ed.ExternalRef)
+		in.SignalGroups, in.Stages, in.Plans, in.Schedule = ed.SignalGroups, ed.Stages, ed.Plans, ed.Schedule
+		in.Transitions, in.Intergreens, in.Timing = ed.Transitions, ed.Intergreens, ed.Timing
+		in.Detectors = ed.Detectors
+		for i := range in.Detectors {
+			d := &in.Detectors[i]
+			if at, ok := net.PositionOnLane(d.Lane, d.PosM+d.LengthM/2); ok {
+				d.Lon, d.Lat = at.Lon, at.Lat
+			}
+			if d.Name == "" {
+				d.Name = ids.DeviceName(in.DeviceName, d.ID)
+			}
+			if !detectorUnchanged(cur.Detectors, *d) {
+				d.Auto = false
+			}
+		}
+		GreenStates(net, &in, n.DrivingSide == "left")
+		if p := Validate(net, &in, minimums); len(p) > 0 {
+			if len(edited) > 1 {
+				for i := range p {
+					p[i] = in.Name + ": " + p[i]
+				}
+			}
+			problems = append(problems, p...)
+			continue
+		}
+		in.Controllable, in.ConversionError = true, ""
+		in.Verified = ed.Verified
+		inters[idx] = in
+		v.Changes = append(v.Changes, "Edited "+in.Name)
+		saved = append(saved, in)
 	}
-	if idx < 0 {
-		return nil, store.ErrNotFound
-	}
-	cur := inters[idx]
-	in := cur
-	in.Name, in.ExternalRef = strings.TrimSpace(edited.Name), strings.TrimSpace(edited.ExternalRef)
-	in.SignalGroups, in.Stages, in.Plans, in.Schedule = edited.SignalGroups, edited.Stages, edited.Plans, edited.Schedule
-	in.Transitions, in.Intergreens, in.Timing = edited.Transitions, edited.Intergreens, edited.Timing
-	in.Detectors = edited.Detectors
-	for i := range in.Detectors {
-		d := &in.Detectors[i]
-		if at, ok := net.PositionOnLane(d.Lane, d.PosM+d.LengthM/2); ok {
-			d.Lon, d.Lat = at.Lon, at.Lat
-		}
-		if d.Name == "" {
-			d.Name = ids.DeviceName(in.DeviceName, d.ID)
-		}
-		if !detectorUnchanged(cur.Detectors, *d) {
-			d.Auto = false
-		}
-	}
-	GreenStates(net, &in, n.DrivingSide == "left")
-	if problems := Validate(net, &in, minimums); len(problems) > 0 {
+	if len(problems) > 0 {
 		return nil, &ErrInvalid{problems}
 	}
-	in.Controllable, in.ConversionError = true, ""
-	in.Verified = confirm
-	inters[idx] = in
-	v.Changes = append(v.Changes, "Edited "+in.Name)
 	if err := e.writeDerived(n, v, net, inters); err != nil {
 		return nil, err
 	}
 	if err := e.Store.SaveVersion(ctx, v, inters); err != nil {
 		return nil, err
 	}
-	return &in, nil
+	return saved, nil
+}
+
+// fitDetectors moves or shortens detectors that no longer fit on their lane
+// (lanes can get shorter when the network is regenerated). A detector keeps
+// its distance from the stop line where it can: it ends 0.5 m before the
+// lane end, like an imported stop-line detector, and is shortened only when
+// the lane is too short for it.
+func fitDetectors(net *sumonet.Network, dets []model.Detector) []model.Detector {
+	out := make([]model.Detector, len(dets))
+	for i, d := range dets {
+		out[i] = d
+		l := net.Lanes[d.Lane]
+		if l == nil || d.PosM+d.LengthM <= l.Length {
+			continue
+		}
+		dd := &out[i]
+		end := math.Max(0, l.Length-0.5)
+		dd.LengthM = math.Min(dd.LengthM, end)
+		dd.PosM = math.Max(0, math.Round((end-dd.LengthM)*10)/10)
+		dd.LengthM = math.Round(math.Min(dd.LengthM, l.Length-dd.PosM)*10) / 10
+		if at, ok := net.PositionOnLane(dd.Lane, dd.PosM+dd.LengthM/2); ok {
+			dd.Lon, dd.Lat = at.Lon, at.Lat
+		}
+	}
+	return out
 }
 
 func detectorUnchanged(old []model.Detector, d model.Detector) bool {
@@ -538,6 +589,11 @@ func (e *Editor) regenerate(ctx context.Context, n *model.Network, v *model.Netw
 		if !freshTL[old.TLID] {
 			changed = append(changed, fmt.Sprintf("Signal %s was removed.", old.Name))
 		}
+	}
+	// Regenerated junction shapes can shorten lanes; keep every kept
+	// detector on its lane so the intersections stay valid to edit.
+	for i := range inters {
+		inters[i].Detectors = fitDetectors(net, inters[i].Detectors)
 	}
 	step("model", "done", fmt.Sprintf("%d intersections", len(inters)))
 

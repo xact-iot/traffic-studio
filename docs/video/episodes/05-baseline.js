@@ -17,7 +17,13 @@ const BEST = 'C60 S+0 O+0';
 const card = (kicker, title, body) => `<div class="kicker">${kicker}</div><h1>${title}</h1>${body}`;
 const scTab = name => `.ts-work [data-act=sc-tab][data-id=${name}]`;
 const junction = (t, name) => t.eval((w, n) => { const j = w.geometry.junctions.find(j => j.name === n); return j && [j.lat, j.lon]; }, name);
-const until = (t, fn) => t.eval(fn).then(ok => ok ? true : new Promise(r => setTimeout(r, 400)).then(() => until(t, fn)));
+// Waits for a condition in the page, failing after three minutes so a
+// broken step stops the build instead of hanging it.
+const until = (t, fn, arg, deadline = Date.now() + 180000) => t.eval(fn, arg).then(ok => {
+  if (ok) return true;
+  if (Date.now() > deadline) throw new Error('Timed out waiting for: ' + fn.toString().slice(0, 120));
+  return new Promise(r => setTimeout(r, 400)).then(() => until(t, fn, arg, deadline));
+});
 
 module.exports = {
   id: '05-baseline',

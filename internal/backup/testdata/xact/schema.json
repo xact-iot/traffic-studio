@@ -1,0 +1,66 @@
+{
+  "tables": {
+    "runs": {
+      "columns": [
+        {
+          "name": "id",
+          "type": "TEXT",
+          "nullable": true
+        },
+        {
+          "name": "tenant",
+          "type": "TEXT",
+          "nullable": false
+        },
+        {
+          "name": "scope",
+          "type": "TEXT",
+          "nullable": false
+        },
+        {
+          "name": "network_id",
+          "type": "TEXT",
+          "nullable": false
+        },
+        {
+          "name": "scenario_id",
+          "type": "TEXT",
+          "nullable": false
+        },
+        {
+          "name": "state",
+          "type": "TEXT",
+          "nullable": false
+        },
+        {
+          "name": "pid",
+          "type": "INTEGER",
+          "nullable": false
+        },
+        {
+          "name": "pinned",
+          "type": "INTEGER",
+          "nullable": false
+        },
+        {
+          "name": "data",
+          "type": "TEXT",
+          "nullable": false
+        },
+        {
+          "name": "created_at",
+          "type": "TEXT",
+          "nullable": false
+        },
+        {
+          "name": "ended_at",
+          "type": "TEXT",
+          "nullable": true
+        }
+      ],
+      "primary_key": [
+        "id"
+      ]
+    }
+  }
+}

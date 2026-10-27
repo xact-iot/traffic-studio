@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"math"
 	"context"
 	"os"
 	"path/filepath"
@@ -9,7 +10,9 @@ import (
 	"time"
 
 	"traffic-studio/internal/config"
+	"traffic-studio/internal/model"
 	"traffic-studio/internal/session"
+	"traffic-studio/internal/signal"
 	"traffic-studio/internal/stream"
 	"traffic-studio/internal/testenv"
 )
@@ -101,5 +104,52 @@ func TestOptimizer(t *testing.T) {
 		if in.Controllable && in.Plans[0].Source != "optimizer" {
 			t.Fatalf("%s plan not replaced: %+v", in.Name, in.Plans[0])
 		}
+	}
+}
+
+// TestSweepPlanHitsTheCycle checks that rescaled plans run exactly the swept
+// cycle, so intersections in one sweep share it (needed for coordination).
+func TestSweepPlanHitsTheCycle(t *testing.T) {
+	e := testenv.Import(t)
+	ctx := context.Background()
+	v, _ := e.Store.GetVersion(ctx, e.Network.ID, 1)
+	inters, _ := e.Store.ListIntersections(ctx, v.ID)
+	timing := model.Profiles["za"].Timing
+	checked := 0
+	for i := range inters {
+		in := &inters[i]
+		if !in.Controllable || len(in.Plans) == 0 {
+			continue
+		}
+		for _, cycle := range []float64{45, 60, 90} {
+			for _, shift := range []float64{0, 7} {
+				pl, err := sweepPlan(in, in.Plans[0], timing, cycle, shift, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				cp := *in
+				cp.Schedule, cp.Plans = nil, []model.Plan{pl}
+				ctrl, err := signal.NewController(&cp, signal.ResolveTiming(timing, in.Timing), nil, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				total, minTotal := 0.0, 0.0
+				for k, ps := range pl.Stages {
+					a, _ := ctrl.StageIndex(ps.Stage)
+					b, _ := ctrl.StageIndex(pl.Stages[(k+1)%len(pl.Stages)].Stage)
+					inter := ctrl.Interstage(a, b)
+					minG, _, _ := ctrl.StageLimits(ps.Stage)
+					total += inter + ps.GreenS
+					minTotal += inter + minG
+				}
+				if minTotal <= cycle && math.Abs(total-cycle) >= 0.5 {
+					t.Fatalf("%s: cycle %g shift %g gives a %.1f s plan: %+v", in.Name, cycle, shift, total, pl.Stages)
+				}
+				checked++
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no plans checked")
 	}
 }

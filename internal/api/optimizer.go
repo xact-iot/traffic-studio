@@ -52,9 +52,39 @@ func sweepPlan(in *model.Intersection, base model.Plan, timing model.TimingDefau
 			p.Stages[i].GreenS = math.Max(minG[i], math.Round(p.Stages[i].GreenS-each))
 		}
 	}
+	// Rounding and minimum greens can leave the plan a second or two off the
+	// target. Correct it, a second at a time, so every intersection in the
+	// sweep really shares the cycle: coordination needs exactly the same
+	// cycle everywhere. Seconds go to the longest green and come from the
+	// green with most slack above its minimum.
+	target := cycle
+	if target <= 0 {
+		target = inter + greens
+	}
 	total := inter
 	for _, ps := range p.Stages {
 		total += ps.GreenS
+	}
+	for guard := 0; math.Abs(target-total) >= 0.5 && guard < 1000; guard++ {
+		pick := -1
+		for i, ps := range p.Stages {
+			if total < target && (pick < 0 || ps.GreenS > p.Stages[pick].GreenS) {
+				pick = i
+			}
+			if total > target && ps.GreenS-1 >= minG[i] && (pick < 0 || ps.GreenS-minG[i] > p.Stages[pick].GreenS-minG[pick]) {
+				pick = i
+			}
+		}
+		if pick < 0 {
+			break // the cycle is too short for the minimum greens
+		}
+		if total < target {
+			p.Stages[pick].GreenS++
+			total++
+		} else {
+			p.Stages[pick].GreenS--
+			total--
+		}
 	}
 	p.OffsetS = math.Mod(base.OffsetS+offset+10*total, total)
 	p.Source = "optimizer"

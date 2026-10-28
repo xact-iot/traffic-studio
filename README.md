@@ -101,3 +101,14 @@ Configures the .xml files used SUMO from Openstreetmap (OSM)
 - [Sizing benchmark](docs/benchmark.md)
 
 Development: `dev/run-dev.sh` runs the service with a browser harness at http://127.0.0.1:8093/traffic/dev/ (no XACT needed). `go test ./...` runs the tests; the integration tests need SUMO 1.28 and the OSM extract from the sibling `sumo-experiments` project.
+
+# MCP
+
+A MCP server will be useful for setting up a network after being imported from OSM, especially for matching the network to the traffic agency's current records. Agency data is typically available in one of different formats, possibly CSV, text tables, spreadsheet, JSON... The LLM must interpret and normalise these to a format suitable for the MCP server.
+
+A LLM can use the MCP to
+- Check for possible improvements, e.g. intersections on the network boundaries instead of inside the selected boundary.
+- Find and fix obvious errors.
+- Change intersection and detector ID's to match the Agency's existing naming. Provide the LLM with an agency file that connects intersection names with agency ID's.
+- Change intersection stages and names to match the agency's existing allocations. Update an intersections timing (min greens, etc) from an agency file.
+- Import an agency's current plans from an agency file.

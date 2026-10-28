@@ -44,6 +44,10 @@ const OVERLAY_SCRIPT = () => {
     #tut-card h1 { font-size: 58px; margin: 14px 0 18px; font-weight: 700; color: #fff; max-width: 1100px; line-height: 1.1; }
     #tut-card p { font-size: 24px; margin: 0; color: #cbd5e1; max-width: 1000px; line-height: 1.45; }
     #tut-card ul { font-size: 24px; color: #cbd5e1; line-height: 1.6; margin: 18px 0 0; padding-left: 28px; }
+    #tut-card pre { font: 19px/1.5 ui-monospace, 'DejaVu Sans Mono', monospace; color: #e2e8f0; background: #0b1222; border: 1px solid #334155;
+      border-radius: 8px; padding: 16px 22px; margin: 18px 0 0; max-width: 1240px; white-space: pre; overflow: hidden; }
+    #tut-card pre .c { color: #94a3b8; } #tut-card pre .k { color: #f472b6; } #tut-card pre .s { color: #86efac; } #tut-card pre .p { color: #fbbf24; }
+    #tut-card h1.small { font-size: 40px; margin: 10px 0 6px; }
     #tut-card .brand { position: absolute; left: 120px; bottom: 60px; font-size: 18px; color: #94a3b8; }
     #tut-badge { position: fixed; right: 24px; top: 60px; z-index: 2147483645; background: #0f172a; color: #fbbf24; font: 600 18px system-ui, sans-serif;
       padding: 8px 14px; border-radius: 8px; opacity: 0; transition: opacity .4s; pointer-events: none; }

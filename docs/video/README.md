@@ -41,10 +41,11 @@ Chromium comes from `~/.cache/ms-playwright` (override with `TS_VIDEO_CHROME`).
 Run the development harness on port 8094 before building. Recordings
 import live OpenStreetMap data, so a working Overpass endpoint is needed;
 the harness's `launch.json` entry lists a mirror first because the main
-servers are often busy:
+servers are often busy. Episode 9 runs a CAP adapter, so the harness also
+starts its development NATS server (`TRAFFIC_DEV_NATS`):
 
 ```bash
-TRAFFIC_LISTEN_ADDR=127.0.0.1:8094 TRAFFIC_OVERPASS_URL=https://maps.mail.ru/osm/tools/overpass/api/interpreter,https://overpass-api.de/api/interpreter dev/run-dev.sh
+TRAFFIC_LISTEN_ADDR=127.0.0.1:8094 TRAFFIC_DEV_NATS=127.0.0.1:4223 TRAFFIC_OVERPASS_URL=https://maps.mail.ru/osm/tools/overpass/api/interpreter,https://overpass-api.de/api/interpreter dev/run-dev.sh
 ```
 
 ## Voice and pronunciation

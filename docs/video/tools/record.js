@@ -130,7 +130,10 @@ class Tutorial {
   }
   async menu(name, item) {
     const title = await this.point(this.$(`.ts-mtitle:text-is("${name}")`));
-    await this.click(title);
+    // Come up to the title from below, so the cursor does not slide along
+    // the menu bar opening the other menus on its way.
+    await this.moveTo({ x: title.x, y: title.y + 50 });
+    await this.click(title, { ms: 300 });
     await sleep(500);
     // Menus open on hover: go straight down the menu's own column first, so
     // the cursor does not cross (and open) the neighbouring menu.

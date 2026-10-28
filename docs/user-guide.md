@@ -22,6 +22,8 @@ The light in the menu bar shows whether the traffic service can be reached: gree
 
 To import a large area, or offline data, choose **File → Import OSM file**, upload an `.osm` or `.osm.xml` file (optionally gzip-compressed), and optionally draw a smaller area to clip it.
 
+Speed limits come from the OpenStreetMap `maxspeed` tag where a road has one. A primary, secondary or tertiary road (or one of its links) without the tag gets the region's general urban limit (60 km/h for South Africa), instead of SUMO's rural defaults of 80 to 100 km/h. Untagged residential and unclassified streets keep 50 km/h, and untagged motorways and trunk roads keep SUMO's defaults. Tag the road in OpenStreetMap, or edit its speed in the network editor, where the real limit is different.
+
 The import creates signal stages, detectors on every signalized approach, and a default weekday-morning scenario. These are generated from OpenStreetMap and are unverified; the **Health** tab lists what to check, with a **Show** link to each location.
 
 ## Run a simulation

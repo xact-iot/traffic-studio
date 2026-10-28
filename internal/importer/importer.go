@@ -249,7 +249,11 @@ func (im *Importer) run(ctx context.Context, job *model.Job, n *model.Network, s
 	// convert
 	im.step(ctx, job, "convert", "running", "")
 	netPath := filepath.Join(verDir, "network.net.xml")
-	if err := im.Tools.Run(ctx, "netconvert", NetconvertArgs(im.Tools, n, osmPath, netPath), verDir, filepath.Join(verDir, "netconvert.log"), 20*time.Minute); err != nil {
+	regionTypes, err := WriteRegionTypes(verDir, model.Profiles[n.Region])
+	if err != nil {
+		return err, ""
+	}
+	if err := im.Tools.Run(ctx, "netconvert", NetconvertArgs(im.Tools, n, osmPath, netPath, regionTypes), verDir, filepath.Join(verDir, "netconvert.log"), 20*time.Minute); err != nil {
 		return err, logOf(err)
 	}
 	net, err := sumonet.ReadFile(netPath)
@@ -431,9 +435,39 @@ func writeJSON(path string, v any) error {
 	return os.WriteFile(path, append(b, '\n'), 0o644)
 }
 
+// urbanTypes are the OSM road types whose typemap speeds (80 to 100 km/h)
+// are rural limits. Residential, unclassified and slower types already have
+// urban speeds; motorways and trunk roads keep theirs.
+var urbanTypes = []string{"primary", "secondary", "tertiary", "primary_link", "secondary_link", "tertiary_link"}
+
+// RegionTypesFile is the netconvert type file written by WriteRegionTypes.
+const RegionTypesFile = "region-speeds.typ.xml"
+
+// WriteRegionTypes writes a netconvert type file to dir that sets the
+// profile's urban speed limit on urbanTypes. Loaded after the SUMO typemap,
+// it changes only their speed; OSM maxspeed tags still take precedence. It
+// returns "" without writing when the profile has no urban speed.
+func WriteRegionTypes(dir string, p model.RegionProfile) (string, error) {
+	if p.UrbanSpeedKMH <= 0 {
+		return "", nil
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "<!-- %s urban speed limit %g km/h for roads without a maxspeed tag -->\n<types>\n", p.Name, p.UrbanSpeedKMH)
+	for _, t := range urbanTypes {
+		fmt.Fprintf(&b, "    <type id=\"highway.%s\" speed=\"%.2f\"/>\n", t, p.UrbanSpeedKMH/3.6)
+	}
+	b.WriteString("</types>\n")
+	path := filepath.Join(dir, RegionTypesFile)
+	if err := writeFile(path, b.String()); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
 // NetconvertArgs builds the netconvert command line for the default import
-// profile (IMP-08, IMP-09). The area ring clips the network.
-func NetconvertArgs(tools *sumotools.Tools, n *model.Network, osmPath, outPath string) []string {
+// profile (IMP-08, IMP-09). The area ring clips the network. regionTypes,
+// from WriteRegionTypes, overrides typemap speeds when not empty.
+func NetconvertArgs(tools *sumotools.Tools, n *model.Network, osmPath, outPath, regionTypes string) []string {
 	args := []string{
 		"--osm-files", osmPath, "--output-file", outPath,
 		"--geometry.remove", "--roundabouts.guess", "--ramps.guess", "--junctions.join",
@@ -445,8 +479,15 @@ func NetconvertArgs(tools *sumotools.Tools, n *model.Network, osmPath, outPath s
 		"--no-turnarounds.except-deadend",
 		"--proj.utm", "--no-warnings",
 	}
+	var typeFiles []string
 	if tm := tools.Typemap("osmNetconvert.typ.xml"); tm != "" {
-		args = append(args, "--type-files", tm)
+		typeFiles = append(typeFiles, tm)
+	}
+	if regionTypes != "" {
+		typeFiles = append(typeFiles, regionTypes)
+	}
+	if len(typeFiles) > 0 {
+		args = append(args, "--type-files", strings.Join(typeFiles, ","))
 	}
 	if n.DrivingSide == "left" {
 		args = append(args, "--lefthand")

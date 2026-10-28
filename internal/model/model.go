@@ -124,18 +124,24 @@ type RegionProfile struct {
 	TimeZone    string         `json:"time_zone"`
 	Holidays    string         `json:"holidays"` // calendar ID
 	Timing      TimingDefaults `json:"timing"`
-	Verified    bool           `json:"verified"`
-	Note        string         `json:"note,omitempty"`
+	// UrbanSpeedKMH is the general urban speed limit. On import it replaces
+	// SUMO's rural-style typemap speeds for primary, secondary and tertiary
+	// roads (and their links) that have no maxspeed tag. Zero keeps them.
+	UrbanSpeedKMH float64 `json:"urban_speed_kmh,omitempty"`
+	Verified      bool    `json:"verified"`
+	Note          string  `json:"note,omitempty"`
 }
 
 // Profiles available in P1. South Africa uses the defaults the user supplied
 // (amber 4 s, all-red minimum 1 s, pedestrian walk minimum 1 s, pedestrian
 // clearance minimum 5 s). Minimum green 5 s is this project's own default.
+// 60 km/h is the South African general limit in urban areas.
 var Profiles = map[string]RegionProfile{
 	"za": {
 		ID: "za", Name: "South Africa", DrivingSide: "left", Units: "metric", TimeZone: "Africa/Johannesburg", Holidays: "za",
-		Timing: TimingDefaults{AmberS: 4, AllRedMinS: 1, MinGreenS: 5, PedWalkMinS: 1, PedClearanceMinS: 5, PedWalkingSpeedMPS: 1.2},
-		Note:   "Defaults can be refined per scenario, for example against SARTSM Volume 3.",
+		Timing:        TimingDefaults{AmberS: 4, AllRedMinS: 1, MinGreenS: 5, PedWalkMinS: 1, PedClearanceMinS: 5, PedWalkingSpeedMPS: 1.2},
+		UrbanSpeedKMH: 60,
+		Note:          "Defaults can be refined per scenario, for example against SARTSM Volume 3.",
 	},
 }
 

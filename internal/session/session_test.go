@@ -147,8 +147,19 @@ func TestSessionLifecycle(t *testing.T) {
 	if st, err := m.Control(ctx, "default", "default", run.ID, "step", 10, "tester"); err != nil || st.SimTime-before < 9.99 || st.SimTime-before > 10.01 {
 		t.Fatalf("step 10 s advanced %.2f: %v", st.SimTime-before, err)
 	}
-	if st, err := m.Control(ctx, "default", "default", run.ID, "jump", before+300, "tester"); err != nil || st.SimTime < before+300-0.01 || st.State != model.RunPaused {
-		t.Fatalf("jump: %+v %v", st, err)
+	// A jump answers at once (a long one outlasts the request) and pauses
+	// when it gets there.
+	if _, err := m.Control(ctx, "default", "default", run.ID, "jump", before+300, "tester"); err != nil {
+		t.Fatalf("jump: %v", err)
+	}
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(100 * time.Millisecond) {
+		if st, _ := m.Status("default", "default", run.ID); st.SimTime >= before+300-0.01 && st.State == model.RunPaused {
+			break
+		}
+		if time.Now().After(deadline) {
+			st, _ := m.Status("default", "default", run.ID)
+			t.Fatalf("jump did not arrive: %+v", st)
+		}
 	}
 	if _, err := m.Control(ctx, "default", "default", run.ID, "speed", 0, "tester"); err != nil {
 		t.Fatal(err)

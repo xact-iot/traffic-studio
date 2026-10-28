@@ -641,8 +641,10 @@ func (s *Session) failureReason(err error) string {
 
 // handle applies a command; it returns true when the session has ended.
 func (s *Session) handle(c command, wallRef *time.Time, simRef *float64) bool {
+	replied := false
 	reply := func() {
-		if c.reply != nil {
+		if c.reply != nil && !replied {
+			replied = true
 			c.reply <- s.status()
 		}
 	}
@@ -691,6 +693,9 @@ func (s *Session) handle(c command, wallRef *time.Time, simRef *float64) bool {
 			break
 		}
 		s.event("jump", "Jumped to "+clock(target), c.actor)
+		// Answer now: a long jump outlasts the request, and the stream
+		// reports where it ends.
+		reply()
 		for s.simTime < target-1e-6 {
 			if err := s.step(); err != nil {
 				s.finish(model.RunFailed, s.failureReason(err))

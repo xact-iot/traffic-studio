@@ -40,7 +40,7 @@ func TestCompareRuns(t *testing.T) {
 		r := &model.Run{Tenant: "default", Scope: "default", NetworkID: net, ScenarioID: scen, ScenarioName: "AM", State: model.RunCompleted,
 			Seed: seed, Variant: variant, BatchID: "b", Manifest: m, Summary: &model.RunSummary{MeanDelayS: delay, MeanTravelTimeS: 200 + delay, Trips: 1000}}
 		if variant == "adaptive" {
-			r.Summary.Trips, r.Summary.Teleports = 900, 5
+			r.Summary.Trips, r.Summary.Teleports, r.Summary.Waiting = 900, 5, 40
 		}
 		st.SaveRun(ctx, r)
 		b.Items = append(b.Items, model.BatchItem{Variant: variant, Seed: seed, RunID: r.ID, State: model.RunCompleted})
@@ -78,7 +78,7 @@ func TestCompareRuns(t *testing.T) {
 	if len(got.Groups) != 3 || len(got.Groups[0].RunIDs) != 4 {
 		t.Fatalf("groups %+v", got.Groups)
 	}
-	want := []string{"different warm-up", "AM · adaptive: 5 vehicles per run were teleported", "AM · adaptive completed 10% fewer trips", "Emissions were not recorded"}
+	want := []string{"different warm-up", "AM · adaptive: 5 vehicles per run were teleported", "AM · adaptive completed 10% fewer trips than AM · fixed and left 40 vehicles waiting", "Emissions were not recorded"}
 	if len(got.Warnings) != len(want) {
 		t.Fatalf("warnings %q", got.Warnings)
 	}

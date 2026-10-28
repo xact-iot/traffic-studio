@@ -126,6 +126,23 @@
       if (!isError) this.flashTimer = setTimeout(() => { if (this.message === msg) { this.message = ''; const e = this.$('.ts-msg'); if (e) e.textContent = ''; } }, 6000);
     }
 
+    // In-widget replacement for prompt(): native dialogs block the page and
+    // look foreign inside a dashboard. Resolves with the text, or null when
+    // cancelled.
+    ask(message, value = '') {
+      this.$('.ts-ask')?.remove();
+      return new Promise(done => {
+        this.$('.ts-root').insertAdjacentHTML('beforeend', `<div class="ts-ask" role="dialog" aria-modal="true"><form><p>${esc(message)}</p><input name="v" value="${esc(value)}">
+          <div class="ts-actions"><button type="button" data-ask="cancel">Cancel</button><button class="primary" type="submit">OK</button></div></form></div>`);
+        const box = this.$('.ts-ask'), input = box.querySelector('input');
+        const close = v => { box.remove(); done(v); };
+        box.querySelector('form').addEventListener('submit', e => { e.preventDefault(); close(input.value); });
+        box.querySelector('[data-ask=cancel]').addEventListener('click', e => { e.stopPropagation(); close(null); });
+        box.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); close(null); } });
+        input.focus(); input.select();
+      });
+    }
+
     async init() {
       try {
         await trafficLive();
@@ -1913,8 +1930,7 @@
         case 'sc-entry-pick': this.setPick({ purpose: 'entry' }); return true;
         case 'sc-regen': this.regenerateDemand(b.closest('form')); return true;
         case 'sc-dup': case 'sc-derive': {
-          const name = prompt(act === 'sc-dup' ? 'Name of the copy' : 'Name of the derived scenario (it follows this one except where you override)', w.view.name + (act === 'sc-dup' ? ' (copy)' : ' + '));
-          if (name) this.callOk('create_scenario', { from: w.view.id, derive: act === 'sc-derive', name }, 'Scenario created.').then(async r => { if (r) { await this.loadDetail(true); this.openWork('scenario', { id: r.id, canDock: true }); } });
+          this.ask(act === 'sc-dup' ? 'Name of the copy' : 'Name of the derived scenario (it follows this one except where you override)', w.view.name + (act === 'sc-dup' ? ' (copy)' : ' + ')).then(name => name && this.callOk('create_scenario', { from: w.view.id, derive: act === 'sc-derive', name }, 'Scenario created.').then(async r => { if (r) { await this.loadDetail(true); this.openWork('scenario', { id: r.id, canDock: true }); } }));
           return true;
         }
         case 'sc-delete': {
@@ -1984,9 +2000,9 @@
         case 'run-rerun': this.callOk('rerun', { run_id: id, speed: this.pendingSpeed ?? 1 }, 'Re-running with the same revision and seed.').then(r => { if (r) { this.events = []; this.watchRun(r.id); this.loadDetail(true); } }); return true;
         case 'run-pin': { const r = (this.detail?.runs || []).find(x => x.id === id); this.callOk('pin_run', { id, pinned: b.dataset.pinned !== '1' }, 'Updated.').then(() => this.loadDetail(true)); return !!r; }
         case 'run-purge': if (confirm('Delete the raw SUMO outputs of this run? Results, manifest and summary are kept.')) this.callOk('purge_run_outputs', { id }).then(r => r && this.flash(`Freed ${fmt(r.freed_bytes / 1e6, 1)} MB.`)); return true;
-        case 'run-save-inc': { const name = prompt('Name of the new scenario with this run\'s incidents'); if (name !== null) this.callOk('save_run_incidents', { run_id: id, name }, 'Scenario created with the run\'s incidents.').then(() => this.loadDetail(true)); return true; }
-        case 'jump': { const t = prompt('Jump to time of day (HH:MM). The run fast-forwards without drawing, then pauses.'); const s = hhmmToS(t); if (Number.isFinite(s)) this.control('jump', s); return true; }
-        case 'step-n': { const n = Number(prompt('Step how many seconds?', '10')); if (n > 0) this.control('step', n); return true; }
+        case 'run-save-inc': this.ask('Name of the new scenario with this run\'s incidents').then(name => { if (name !== null) this.callOk('save_run_incidents', { run_id: id, name }, 'Scenario created with the run\'s incidents.').then(() => this.loadDetail(true)); }); return true;
+        case 'jump': this.ask('Jump to time of day (HH:MM). The run fast-forwards without drawing, then pauses.').then(t => { const s = hhmmToS(t); if (Number.isFinite(s)) this.control('jump', s); }); return true;
+        case 'step-n': this.ask('Step how many seconds?', '10').then(v => { const n = Number(v); if (v !== null && n > 0) this.control('step', n); }); return true;
       }
       return false;
     },
@@ -2127,11 +2143,12 @@
       });
       return best;
     },
-    addLiveIncident(type) {
+    async addLiveIncident(type) {
       this.closeContext();
       const target = { signal_failure: 'intersection', comms_failure: 'intersection', detector_fault: 'detector', weather: 'none' }[type] || 'edge';
-      const dur = Number(prompt('Duration in minutes (0 = until the end of the run)', '15'));
-      if (!Number.isFinite(dur)) return;
+      const answer = await this.ask('Duration in minutes (0 = until the end of the run)', '15');
+      const dur = Number(answer);
+      if (answer === null || !Number.isFinite(dur)) return;
       const inc = { type, duration_s: dur * 60, name: '' };
       if (target === 'none') { inc.value = 0.85; inc.headway_factor = 1.2; this.submitLiveIncident(inc); return; }
       if (target === 'edge') {
@@ -2164,10 +2181,8 @@
       const list = this.live?.incidents || [];
       if (!this.live) return '<p class="muted">Incidents of the running simulation appear here. Right-click the map during a run to add one.</p>';
       if (!list.length) return '<p class="muted">No incidents. Right-click a road or intersection on the map to add one.</p>';
-      const st = this.runStatus;
       return `<table class="ts-table wide"><tr><th></th><th>Incident</th><th>State</th><th>From</th><th>Until</th><th></th></tr>${list.map(i => `<tr><td>${TL.INCIDENT_ICONS[i.type] || ''}</td><td>${esc(i.name || i.type)} <span class="muted">${esc(i.type.replace(/_/g, ' '))} · ${esc(i.source)}</span></td><td>${esc(i.state)}</td><td>${clock(i.from_s)}</td><td>${i.to_s ? clock(i.to_s) : 'end'}</td>
-        <td>${i.state !== 'ended' && this.can('operate') ? `<button data-act="inc-clear" data-id="${i.id}">Clear</button> ${i.to_s ? `<button data-act="inc-extend" data-id="${i.id}">+5 min</button>` : ''}` : ''}${i.state === 'active' ? ` <button class="ts-link" data-act="inc-goto" data-lat="${i.lat}" data-lon="${i.lon}">Show</button>` : ''}</td></tr>`).join('')}</table>
-        <p class="muted">${st ? 'Simulated time ' + clock(st.sim_time) : ''}</p>`;
+        <td>${i.state !== 'ended' && this.can('operate') ? `<button data-act="inc-clear" data-id="${i.id}">Clear</button> ${i.to_s ? `<button data-act="inc-extend" data-id="${i.id}">+5 min</button>` : ''}` : ''}${i.state === 'active' ? ` <button class="ts-link" data-act="inc-goto" data-lat="${i.lat}" data-lon="${i.lon}">Show</button>` : ''}</td></tr>`).join('')}</table>`;
     },
     async manualCommand(action, stage) {
       const s = this.selected;
@@ -2699,10 +2714,8 @@
         }
         case 'run-save-state': this.callOk('save_state', { run_id: id }, 'State saved; fork from it in the run panel.').then(() => this.loadDetail(true)); return true;
         case 'run-fork': {
-          const ctl = prompt('Fork from this state. Controller for the new run (fixed_time, actuated, max_pressure, ds_split, cyclic_optimizer, an adapter ID), or empty to keep the original control:', '');
-          if (ctl === null) return true;
-          this.callOk('fork_run', { run_id: id, state_id: b.dataset.state, control: ctl.trim() ? { default: ctl.trim() } : null, speed: this.pendingSpeed ?? 1 }, 'Forked run started.')
-            .then(r => { if (r) { this.events = []; this.watchRun(r.id); this.loadDetail(true); } });
+          this.ask('Fork from this state. Controller for the new run (fixed_time, actuated, max_pressure, ds_split, cyclic_optimizer, an adapter ID), or empty to keep the original control:', '').then(ctl => ctl !== null && this.callOk('fork_run', { run_id: id, state_id: b.dataset.state, control: ctl.trim() ? { default: ctl.trim() } : null, speed: this.pendingSpeed ?? 1 }, 'Forked run started.')
+            .then(r => { if (r) { this.events = []; this.watchRun(r.id); this.loadDetail(true); } }));
           return true;
         }
         // corridors
@@ -2774,8 +2787,8 @@
           this.renderWork(); return true;
         }
         case 'sc-tpl-save': {
-          const inc = w.edit.incidents[Number(b.dataset.index)], name = prompt('Template name', inc.name || '');
-          if (name) this.callOk('save_incident_template', { template: { name, incident: inc } }, 'Saved to the template library.');
+          const inc = w.edit.incidents[Number(b.dataset.index)];
+          this.ask('Template name', inc.name || '').then(name => name && this.callOk('save_incident_template', { template: { name, incident: inc } }, 'Saved to the template library.'));
           return true;
         }
         // promotion
@@ -2973,6 +2986,9 @@
   .ts-plan{border:1px solid var(--border-color,#cbd5e1);border-radius:6px;padding:6px;margin:6px 0}
   .ts-hint{background:#fef3c7;color:#78350f;padding:2px 8px;border-radius:10px;font-size:12px}
   .ts-map.picking{cursor:crosshair}
+  .ts-ask{position:absolute;inset:0;z-index:3000;background:rgba(15,23,42,.35);display:flex;align-items:center;justify-content:center}
+  .ts-ask form{background:var(--widget-bg,#fff);border:1px solid var(--border-color,#cbd5e1);border-radius:8px;box-shadow:0 12px 32px rgba(0,0,0,.25);padding:14px 16px;width:min(420px,90%)}
+  .ts-ask p{margin:0 0 8px} .ts-ask input{width:100%;box-sizing:border-box} .ts-ask .ts-actions{display:flex;justify-content:flex-end;gap:6px;margin-top:10px}
   .ts-ctx{position:absolute;z-index:1200;background:var(--widget-bg,#fff);border:1px solid var(--border-color,#cbd5e1);border-radius:6px;box-shadow:0 8px 24px rgba(0,0,0,.2);padding:4px;width:220px;max-height:360px;overflow:auto}
   .ts-ctx .ts-mi{width:100%;text-align:left}
   .ts-sigline{width:100%;height:auto;border:1px solid var(--border-color,#cbd5e1);border-radius:4px;margin-top:6px}

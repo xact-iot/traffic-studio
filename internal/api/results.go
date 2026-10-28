@@ -275,6 +275,7 @@ var summaryMetrics = []struct {
 	{"trips", "Trips completed", "", "higher", func(s *model.RunSummary) float64 { return float64(s.Trips) }},
 	{"vkt", "Vehicle-km travelled", "km", "", func(s *model.RunSummary) float64 { return s.VKT }},
 	{"vht", "Vehicle-hours travelled", "h", "lower", func(s *model.RunSummary) float64 { return s.VHT }},
+	{"waiting", "Waiting to enter at the end", "veh", "lower", func(s *model.RunSummary) float64 { return float64(s.Waiting) }},
 	{"teleports", "Teleports", "", "lower", func(s *model.RunSummary) float64 { return float64(s.Teleports) }},
 	{"co2_kg", "CO2 emitted", "kg", "lower", func(s *model.RunSummary) float64 { return s.CO2Kg }},
 	{"fuel_l", "Fuel used", "l", "lower", func(s *model.RunSummary) float64 { return s.FuelL }},
@@ -390,7 +391,7 @@ func (s *Service) compareRuns(ctx context.Context, c Caller, raw json.RawMessage
 		}
 		table = append(table, row)
 	}
-	warnings = append(warnings, dataQuality(groups, base)...)
+	warnings = append(warnings, dataQuality(groups)...)
 	if !emissions {
 		warnings = append(warnings, "Emissions were not recorded in these runs. To compare CO2 and fuel, turn on Emissions in the scenario's Timing & simulation tab and run them again.")
 	}
@@ -546,9 +547,11 @@ func likeForLike(runs []*model.Run) []string {
 }
 
 // dataQuality warns where averages flatter a group: vehicles removed by
-// teleporting, or traffic it served much less of than the baseline, are
-// not in its travel times and delays.
-func dataQuality(groups []*compareGroup, base int) []string {
+// teleporting, or traffic it served much less of than the best-served
+// group (often held back at the network's entries), are not in its travel
+// times and delays. The baseline is checked too: a strategy that serves
+// more traffic can look worse per trip than one that keeps it waiting.
+func dataQuality(groups []*compareGroup) []string {
 	mean := func(g *compareGroup, get func(*model.RunSummary) float64) float64 {
 		t := 0.0
 		for _, r := range g.runs {
@@ -557,15 +560,28 @@ func dataQuality(groups []*compareGroup, base int) []string {
 		return t / float64(len(g.runs))
 	}
 	trips := func(s *model.RunSummary) float64 { return float64(s.Trips) }
-	baseTrips := mean(groups[base], trips)
+	best, bestTrips := 0, 0.0
+	for gi, g := range groups {
+		if t := mean(g, trips); t > bestTrips {
+			best, bestTrips = gi, t
+		}
+	}
 	var out []string
 	for gi, g := range groups {
 		if tp := mean(g, func(s *model.RunSummary) float64 { return float64(s.Teleports) }); tp >= 1 {
-			out = append(out, fmt.Sprintf("%s: %.0f vehicles per run were teleported (removed when stuck), so its delays and travel times are understated.", g.Label, tp))
+			what := fmt.Sprintf("%.0f vehicles per run were", tp)
+			if math.Round(tp) == 1 {
+				what = "1 vehicle per run was"
+			}
+			out = append(out, fmt.Sprintf("%s: %s teleported (removed when stuck), so its delays and travel times are understated.", g.Label, what))
 		}
-		if gi != base && baseTrips > 0 {
-			if d := (mean(g, trips) - baseTrips) / baseTrips; d < -0.05 {
-				out = append(out, fmt.Sprintf("%s completed %.0f%% fewer trips than the baseline. Traffic it did not serve is missing from its averages; compare total delay and trips completed as well.", g.Label, -d*100))
+		if gi != best && bestTrips > 0 {
+			if d := 1 - mean(g, trips)/bestTrips; d > 0.05 {
+				msg := fmt.Sprintf("%s completed %.0f%% fewer trips than %s", g.Label, d*100, groups[best].Label)
+				if w := mean(g, func(s *model.RunSummary) float64 { return float64(s.Waiting) }); w >= 1 {
+					msg += fmt.Sprintf(" and left %.0f vehicles waiting to enter", w)
+				}
+				out = append(out, msg+". Traffic it did not serve is missing from its averages, which flatters it.")
 			}
 		}
 	}

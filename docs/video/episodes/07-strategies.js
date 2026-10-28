@@ -49,6 +49,9 @@ module.exports = {
       }
       for (const c of (await w.api.call('list_comparisons', { network_id: n.id })).comparisons || []) await w.api.call('delete_comparison', { id: c.id });
       await w.openNetwork(n.id);
+      // Scenarios from later episodes (the crash scenario).
+      for (const s of w.detail.scenarios.filter(s => s.name !== 'AM peak baseline')) await w.api.call('delete_scenario', { id: s.id, delete_runs: true });
+      await w.openNetwork(n.id);
       const sc = w.detail.scenarios[0];
       if (sc.name !== 'AM peak baseline') return 'The baseline scenario is missing: rebuild episodes 1 to 6.';
       if ((sc.variants || []).length || sc.control?.default && sc.control.default !== 'fixed_time') {
@@ -149,10 +152,11 @@ module.exports = {
         if (groups.length !== 5 || groups.some(n => n !== 5)) throw new Error(`Expected five groups of five runs, got ${groups}.`);
         await t.highlight(t.$('.ts-work table.wide'), '', { soft: true, pad: 3 });
       } },
-    { id: 'c3', say: 'Start with the note above the table. Here it only says that emissions were not recorded; turn them on in the scenario if you need CO two and fuel, but the runs are slower. If a strategy had teleported more than the odd vehicle, or served much less traffic than the baseline, a note here would say so, because its averages would leave that traffic out.',
+    { id: 'c3', say: 'Start with the notes above the table. Three of them are about traffic served. Fixed time, and the SCATS-style and SCOOT-style controllers, completed fewer trips than max-pressure, and left vehicles waiting to enter the network. That traffic is missing from their averages, which flatters them, so keep it in mind as you read on. The last note says emissions were not recorded; turn them on in the scenario if you need CO two and fuel, but the runs are slower.',
       async do(t) {
         const warn = await t.eval(w => w.work.result.warnings);
-        if (warn.length !== 1 || !/Emissions were not recorded/.test(warn[0])) throw new Error(`Warnings changed: ${warn.join(' | ')}. Update the narration.`);
+        const want = [/^AM peak baseline completed \d+% fewer trips than AM peak baseline · Max-pressure and left \d+ vehicles waiting/, /^AM peak baseline · SCATS-style completed \d+% fewer trips than .*Max-pressure/, /^AM peak baseline · SCOOT-style completed \d+% fewer trips than .*Max-pressure/, /^Emissions were not recorded/];
+        if (warn.length !== want.length || want.some((re, i) => !re.test(warn[i]))) throw new Error(`Warnings changed: ${warn.join(' | ')}. Update the narration.`);
         await t.clearHighlights();
         await t.highlight(t.$('.ts-work .ts-callout.warn'), '', { soft: true, pad: 3 });
       } },

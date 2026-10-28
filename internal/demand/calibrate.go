@@ -180,10 +180,19 @@ func subset(src, dst string, f float64) (int, error) {
 	return filterVehiclesByID(dst, func(id string) bool { return idFraction(id) < f })
 }
 
+// idFraction maps a vehicle ID to [0, 1). The FNV hash is passed through
+// a 64-bit finalizer (splitmix64): FNV's top bits barely depend on the last
+// characters, so sequential IDs (t0, t1, ..., in departure order) would be
+// kept or dropped in runs of a hundred, leaving gaps of several minutes in
+// the demand.
 func idFraction(id string) float64 {
 	h := fnv.New64a()
 	h.Write([]byte(id))
-	return float64(h.Sum64()>>11) / float64(uint64(1)<<53)
+	z := h.Sum64()
+	z = (z ^ z>>30) * 0xbf58476d1ce4e5b9
+	z = (z ^ z>>27) * 0x94d049bb133111eb
+	z ^= z >> 31
+	return float64(z>>11) / float64(uint64(1)<<53)
 }
 
 func copyFile(src, dst string) error {

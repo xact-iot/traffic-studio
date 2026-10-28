@@ -1,6 +1,7 @@
 package demand
 
 import (
+	"fmt"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -66,6 +67,25 @@ func TestSubsetsAreNested(t *testing.T) {
 	}
 	if n, _ := CountVehicles(src); n != 3 {
 		t.Fatal("count", n)
+	}
+}
+
+// TestSubsetIsEvenOverTime: vehicle IDs are numbered in departure order,
+// so a subset must thin every part of the period alike, not drop runs of
+// consecutive IDs.
+func TestSubsetIsEvenOverTime(t *testing.T) {
+	for _, f := range []float64{0.25, 0.42, 0.75} {
+		for block := 0; block < 40; block++ {
+			kept := 0
+			for i := block * 100; i < (block+1)*100; i++ {
+				if idFraction(fmt.Sprintf("t%d", i)) < f {
+					kept++
+				}
+			}
+			if lo, hi := 100*f-20, 100*f+20; float64(kept) < lo || float64(kept) > hi {
+				t.Fatalf("factor %.2f keeps %d of IDs t%d to t%d", f, kept, block*100, (block+1)*100-1)
+			}
+		}
 	}
 }
 

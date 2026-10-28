@@ -1,0 +1,55 @@
+/* Print styles for the Traffic Studio tutorial (A4, Chromium). */
+@page { size: A4; }
+@page :first { margin: 0; }
+html { font: 10.5pt/1.5 "Noto Sans", "DejaVu Sans", sans-serif; color: #1e293b; }
+body { margin: 0 18mm; }
+
+.cover { height: 297mm; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; break-after: page;
+  margin: 0 -18mm; padding: 0 22mm; background: radial-gradient(circle at 75% 30%, #1e3a8a 0%, #0f172a 62%); color: #e2e8f0;
+  -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.cover .kicker { color: #fbbf24; letter-spacing: .14em; text-transform: uppercase; font-weight: 600; font-size: 11pt; }
+.cover h1 { font-size: 40pt; line-height: 1.1; margin: 10px 0 14px; color: #fff; border: 0; break-before: avoid; }
+.cover .sub { font-size: 16pt; color: #cbd5e1; margin: 0 0 30px; max-width: 150mm; }
+.cover .aud { font-size: 11pt; color: #94a3b8; }
+
+.toc { break-after: page; }
+.toc ul { list-style: none; padding-left: 0; }
+.toc > ul > li { margin: 8px 0 0; font-weight: 600; }
+.toc ul ul { padding-left: 16px; font-weight: 400; }
+.toc a { color: #1e293b; text-decoration: none; }
+
+h1 { font-size: 22pt; line-height: 1.2; color: #0f172a; break-before: page; margin: 0 0 6px; padding-bottom: 6px; border-bottom: 3px solid #f59e0b; }
+h2 { font-size: 14pt; color: #1e3a8a; margin: 22px 0 6px; break-after: avoid; }
+h3 { font-size: 11.5pt; color: #0f172a; margin: 16px 0 4px; break-after: avoid; }
+p { margin: 0 0 8px; }
+a { color: #1d4ed8; }
+ol, ul { margin: 0 0 8px; padding-left: 22px; }
+li { margin: 2px 0; }
+li > p { margin: 0; }
+
+figure { margin: 10px 0 14px; break-inside: avoid; }
+figure img { width: 100%; border: 1px solid #cbd5e1; border-radius: 4px; display: block; }
+figcaption { font-size: 9pt; color: #475569; margin-top: 4px; }
+
+table { border-collapse: collapse; width: 100%; margin: 8px 0 12px; font-size: 9.5pt; break-inside: avoid; }
+th, td { text-align: left; vertical-align: top; padding: 4px 7px; border-bottom: 1px solid #e2e8f0; }
+th { background: #f1f5f9; border-bottom: 1px solid #cbd5e1; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+
+code { font: 9pt "DejaVu Sans Mono", monospace; background: #f1f5f9; padding: 0 3px; border-radius: 3px; }
+pre { background: #0f172a; color: #e2e8f0; padding: 10px 12px; border-radius: 6px; font-size: 7.8pt; line-height: 1.45;
+  white-space: pre-wrap; overflow-wrap: anywhere; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+pre code { background: none; color: inherit; padding: 0; font-size: inherit; }
+
+.why, .note, .check { border-left: 4px solid #2563eb; background: #eff6ff; padding: 8px 12px; margin: 10px 0 12px; border-radius: 0 6px 6px 0;
+  break-inside: avoid; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.why > :last-child, .note > :last-child, .check > :last-child { margin-bottom: 0; }
+.why::before, .note::before, .check::before { display: block; font-weight: 700; font-size: 9pt; letter-spacing: .06em; text-transform: uppercase; margin-bottom: 2px; }
+.why::before { content: "Why"; color: #1d4ed8; }
+.note { border-color: #f59e0b; background: #fffbeb; }
+.note::before { content: "Note"; color: #b45309; }
+.check { border-color: #16a34a; background: #f0fdf4; }
+.check::before { content: "Before you move on"; color: #15803d; }
+
+.menu { font-weight: 600; }
+dl dt { font-weight: 700; margin-top: 6px; }
+dl dd { margin: 0 0 4px 16px; }

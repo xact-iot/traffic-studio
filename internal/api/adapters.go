@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"traffic-studio/internal/control"
+	"traffic-studio/internal/devnats"
 	"traffic-studio/internal/field"
 	"traffic-studio/internal/model"
 )
@@ -70,7 +71,12 @@ func (s *Service) listAdapters(ctx context.Context, c Caller, _ json.RawMessage)
 		}
 		out = append(out, v)
 	}
-	return map[string]any{"adapters": out, "builtins": builtinNames(), "descriptions": control.BuiltinDescriptions, "nats": s.Adapters != nil}, nil
+	res := map[string]any{"adapters": out, "builtins": builtinNames(), "descriptions": control.BuiltinDescriptions, "nats": s.Adapters != nil}
+	if s.Cfg.DevMode && s.Cfg.DevNATS != "" && s.Adapters != nil {
+		// Development: how adapters reach the embedded NATS server.
+		res["dev_nats"] = map[string]string{"url": "nats://" + s.Cfg.DevNATS, "user": devnats.AdapterUser, "password": devnats.AdapterPassword}
+	}
+	return res, nil
 }
 
 func builtinNames() []string {

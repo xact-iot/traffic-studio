@@ -23,6 +23,16 @@ The schema in [cap-v1.schema.json](cap-v1.schema.json) is authoritative. It is g
 3. **Run the adapter** with that NATS user and password, inbox prefix `_INBOX.app_traffic_cap_example`, and the adapter key. It says hello and then sends heartbeats. The Adapters panel shows it as connected.
 4. **Assign it** in a scenario's **Control** settings, to all intersections or to selected ones, and start a run. A run whose adapter is disabled, unknown or not connected is refused with the reason.
 
+## Developing without XACT
+
+The development harness (`dev/run-dev.sh`) can run its own NATS server for adapters: set `TRAFFIC_DEV_NATS=127.0.0.1:4223`. Register the adapter as above to get its key, then connect to `nats://127.0.0.1:4223` as `app:traffic_cap_dev` with password `dev` and inbox prefix `_INBOX.app_traffic_cap_dev`, whatever the adapter's ID. The Adapters panel shows these details. The setting is refused outside development mode.
+
+```bash
+PYTHONPATH=sdk/python CAP_ADAPTER_ID=most_waiting CAP_ADAPTER_KEY=... \
+NATS_URL=nats://127.0.0.1:4223 NATS_USER=app:traffic_cap_dev NATS_PASSWORD=dev \
+python3 docs/video/adapters/most_waiting.py
+```
+
 ## Messages
 
 | Direction | Subject | Message | Reply |

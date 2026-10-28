@@ -75,6 +75,9 @@ type Config struct {
 
 	// DevLeafletDir optionally serves a local Leaflet build to the dev harness.
 	DevLeafletDir string
+	// DevNATS (host:port) runs an embedded NATS server so CAP adapters can
+	// connect without XACT (development only).
+	DevNATS string
 }
 
 // Load reads the configuration from the process environment.
@@ -158,6 +161,7 @@ func load(get func(string) string) (Config, error) {
 		LogFormat:           strings.ToLower(str("TRAFFIC_LOG_FORMAT", "text")),
 		LogLevel:            strings.ToLower(str("TRAFFIC_LOG_LEVEL", "info")),
 		DevLeafletDir:       str("TRAFFIC_DEV_LEAFLET_DIR", ""),
+		DevNATS:             str("TRAFFIC_DEV_NATS", ""),
 	}
 	for _, u := range strings.Split(str("TRAFFIC_OVERPASS_URL", "https://overpass-api.de/api/interpreter,https://overpass.kumi.systems/api/interpreter"), ",") {
 		if u = strings.TrimSpace(u); u != "" {
@@ -218,6 +222,9 @@ func load(get func(string) string) (Config, error) {
 	}
 	if !strings.HasPrefix(c.NATSUser, "app:") {
 		errs = append(errs, errors.New("NATS_USER must be a scoped application account such as app:traffic"))
+	}
+	if c.DevNATS != "" && !c.DevMode {
+		errs = append(errs, errors.New("TRAFFIC_DEV_NATS is for development mode only"))
 	}
 	if !c.DevMode && c.NATSPassword == "" && c.NATSCredsFile == "" {
 		errs = append(errs, errors.New("NATS_PASSWORD or NATS_CREDS_FILE is required"))

@@ -10,7 +10,7 @@
     {
       "name": "traffic-studio-dev-8094",
       "runtimeExecutable": "bash",
-      "runtimeArgs": ["-c", "TRAFFIC_LISTEN_ADDR=127.0.0.1:8094 TRAFFIC_OVERPASS_URL=https://maps.mail.ru/osm/tools/overpass/api/interpreter,https://overpass-api.de/api/interpreter exec dev/run-dev.sh"],
+      "runtimeArgs": ["-c", "TRAFFIC_LISTEN_ADDR=127.0.0.1:8094 TRAFFIC_DEV_NATS=127.0.0.1:4223 TRAFFIC_OVERPASS_URL=https://maps.mail.ru/osm/tools/overpass/api/interpreter,https://overpass-api.de/api/interpreter exec dev/run-dev.sh"],
       "port": 8094
     }
   ]

@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 	"traffic-studio/internal/control"
+	"traffic-studio/internal/devnats"
 
 	nats "github.com/nats-io/nats.go"
 
@@ -167,6 +168,25 @@ func run() error {
 		}
 		defer adapters.Stop()
 		sessions.Adapters, svc.Adapters = adapters, adapters
+	} else if cfg.DevNATS != "" {
+		// Development: an embedded NATS server for CAP adapters only; the
+		// dev bridge still stands in for XACT requests.
+		ns, dnc, err := devnats.Start(cfg.DevNATS, cfg.Tenant, cfg.Scope)
+		if err != nil {
+			return err
+		}
+		defer ns.Shutdown()
+		nc = dnc
+		adapters := &control.Registry{NC: nc, Tenant: cfg.Tenant, Scope: cfg.Scope, Log: log,
+			Lookup: func(ctx context.Context, tenant, id string) (*model.Adapter, string, error) {
+				return st.GetAdapter(ctx, tenant, id)
+			}}
+		if err := adapters.Start(); err != nil {
+			return fmt.Errorf("subscribe to adapter ingest: %w", err)
+		}
+		defer adapters.Stop()
+		sessions.Adapters, svc.Adapters = adapters, adapters
+		log.Warn("development NATS for CAP adapters (no XACT)", "url", "nats://"+cfg.DevNATS, "user", devnats.AdapterUser, "password", devnats.AdapterPassword)
 	} else {
 		log.Warn("no NATS credentials: running without XACT (development only)")
 	}

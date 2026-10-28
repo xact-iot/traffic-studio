@@ -84,7 +84,7 @@ func (s *Service) intersectionDetails(ctx context.Context, c Caller, raw json.Ra
 	}
 	var in *model.Intersection
 	for i := range list {
-		if list[i].ID == p.ID {
+		if list[i].ID == p.ID || list[i].TLID == p.ID {
 			in = &list[i]
 		}
 	}
@@ -181,7 +181,7 @@ func (s *Service) intersectionDetails(ctx context.Context, c Caller, raw json.Ra
 			plans = append(plans, map[string]any{"id": pl.ID, "cycle_s": ctrl.Status().CycleS, "interstages_s": inter, "warnings": ctrl.Warnings()})
 		}
 	}
-	return map[string]any{"movements": moves, "conflicts": pairs, "group_conflicts": gconf, "plans": plans,
+	return map[string]any{"movements": moves, "conflicts": pairs, "group_conflicts": gconf, "plans": plans, "approaches": editor.Approaches(net, in),
 		"problems": editor.Validate(net, in, model.Profiles[n.Region].Timing)}, nil
 }
 

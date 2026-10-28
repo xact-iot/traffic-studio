@@ -1,0 +1,35 @@
+CITY TRAFFIC SIGNALS - CONTROLLER TIMING SHEET (sample data for tests)
+=======================================================================
+
+Site CT101  Adderley St / Hout St                      Controller ATC-3
+-----------------------------------------------------------------------
+Signal groups
+  SG   Description                      Min green  Amber
+  SG1  Adderley St NB ahead (2 lanes)          8    4.0
+  SG2  Hout St EB left                         6    4.0
+Stages
+  Stage  Groups  Min  Max
+  1      SG1      8   45
+  2      SG2      6   25
+Intergreens (s)   to SG1  to SG2
+  from SG1           -       6
+  from SG2           6       -
+All-red 2.0 s   Red-amber not used
+
+Site CT104  Strand St / Adderley St                    Controller ATC-4
+-----------------------------------------------------------------------
+Signal groups
+  SG  Description                                      Min green  Amber
+  1   Strand St ahead and left (both directions)              10    4.0
+  2   Strand St right turns (both directions)                  5    4.0
+  3   Adderley St all movements (both directions)              8    4.0
+Stages
+  Stage  Groups  Min  Max   Note
+  A      1, 2    10   50    Strand St
+  B      2        5   15    Strand St right-turn phase (demand)
+  C      3        8   40    Adderley St
+Intergreens (s)   to 1   to 2   to 3
+  from 1            -      -      6
+  from 2            -      -      7
+  from 3            6      5      -
+All-red 2.0 s   Pedestrian walk 6 s, clearance 10 s

@@ -161,6 +161,8 @@ func New(s *Service) *Service {
 		"get_storage":              {PermView, false, s.getStorage},
 		"list_versions":            {PermView, false, s.listVersions},
 		"edit_intersection":        {PermEngineer, true, s.editIntersection},
+		"edit_intersections":       {PermEngineer, true, s.editIntersections},
+		"review_network":           {PermView, false, s.reviewNetwork},
 		"intersection_details":     {PermView, false, s.intersectionDetails},
 		"patch_network":            {PermEngineer, true, s.patchNetwork},
 		"publish_version":          {PermEngineer, true, s.publishVersion},
@@ -634,6 +636,7 @@ func (s *Service) listIntersections(ctx context.Context, c Caller, raw json.RawM
 		TLID         string  `json:"tl_id"`
 		Name         string  `json:"name"`
 		DeviceName   string  `json:"device_name"`
+		ExternalRef  string  `json:"external_ref,omitempty"`
 		Lon          float64 `json:"lon"`
 		Lat          float64 `json:"lat"`
 		Controllable bool    `json:"controllable"`
@@ -644,7 +647,7 @@ func (s *Service) listIntersections(ctx context.Context, c Caller, raw json.RawM
 	}
 	out := make([]summary, 0, len(list))
 	for _, in := range list {
-		out = append(out, summary{in.ID, in.TLID, in.Name, in.DeviceName, in.Lon, in.Lat, in.Controllable, in.Verified, len(in.Stages), len(in.Detectors), in.ConversionError})
+		out = append(out, summary{in.ID, in.TLID, in.Name, in.DeviceName, in.ExternalRef, in.Lon, in.Lat, in.Controllable, in.Verified, len(in.Stages), len(in.Detectors), in.ConversionError})
 	}
 	return map[string]any{"version": v.Number, "intersections": out}, nil
 }
@@ -663,7 +666,7 @@ func (s *Service) getIntersection(ctx context.Context, c Caller, raw json.RawMes
 		return nil, err
 	}
 	for _, in := range list {
-		if in.ID == p.ID || in.TLID == p.ID {
+		if in.ID == p.ID || in.TLID == p.ID || (in.ExternalRef != "" && in.ExternalRef == p.ID) {
 			return in, nil
 		}
 	}

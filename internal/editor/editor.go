@@ -158,6 +158,20 @@ func (e *Editor) SaveIntersection(ctx context.Context, n *model.Network, edited 
 // are valid. Each keeps the Verified flag it is given.
 func (e *Editor) SaveIntersections(ctx context.Context, n *model.Network, edited []model.Intersection, minimums model.TimingDefaults) ([]model.Intersection, error) {
 	defer e.lock(n.ID)()
+	if n.DraftVersion == 0 {
+		// Refused edits must not leave an empty draft behind.
+		previews, err := e.PreviewIntersections(ctx, n, edited, minimums)
+		if err != nil {
+			return nil, err
+		}
+		var all []string
+		for _, p := range previews {
+			all = append(all, p.Problems...)
+		}
+		if len(all) > 0 {
+			return nil, &ErrInvalid{all}
+		}
+	}
 	v, inters, err := e.Draft(ctx, n)
 	if err != nil {
 		return nil, err
@@ -166,8 +180,85 @@ func (e *Editor) SaveIntersections(ctx context.Context, n *model.Network, edited
 	if err != nil {
 		return nil, err
 	}
+	saved, problems, err := prepareIntersections(net, n, inters, edited, minimums)
+	if err != nil {
+		return nil, err
+	}
+	var all []string
+	for _, p := range problems {
+		all = append(all, p...)
+	}
+	if len(all) > 0 {
+		return nil, &ErrInvalid{all}
+	}
+	for _, in := range saved {
+		v.Changes = append(v.Changes, "Edited "+in.Name)
+	}
+	if err := e.writeDerived(n, v, net, inters); err != nil {
+		return nil, err
+	}
+	if err := e.Store.SaveVersion(ctx, v, inters); err != nil {
+		return nil, err
+	}
+	return saved, nil
+}
+
+// Preview is the outcome of edits checked without saving them.
+type Preview struct {
+	Version      int                `json:"version"` // the draft, or the active version a draft would be made from
+	Intersection model.Intersection `json:"intersection"`
+	Before       model.Intersection `json:"before"`
+	Problems     []string           `json:"problems"`
+	Changes      []string           `json:"changes"`
+}
+
+// PreviewIntersections validates edits as SaveIntersections would, against
+// the draft or, when there is none, the active version, without creating a
+// draft or saving anything. It returns one preview per edit.
+func (e *Editor) PreviewIntersections(ctx context.Context, n *model.Network, edited []model.Intersection, minimums model.TimingDefaults) ([]Preview, error) {
+	num := n.DraftVersion
+	if num == 0 {
+		num = n.ActiveVersion
+	}
+	v, err := e.Store.GetVersion(ctx, n.ID, num)
+	if err != nil {
+		return nil, err
+	}
+	inters, err := e.Store.ListIntersections(ctx, v.ID)
+	if err != nil {
+		return nil, err
+	}
+	before := map[string]model.Intersection{}
+	for _, in := range inters {
+		before[in.ID] = in
+	}
+	net, err := e.readNet(n, v.Number)
+	if err != nil {
+		return nil, err
+	}
+	prepared, problems, err := prepareIntersections(net, n, inters, edited, minimums)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Preview, len(prepared))
+	for i, in := range prepared {
+		b := before[in.ID]
+		out[i] = Preview{Version: v.Number, Intersection: in, Before: b, Problems: problems[i], Changes: DescribeChanges(&b, &in)}
+		if out[i].Problems == nil {
+			out[i].Problems = []string{}
+		}
+	}
+	return out, nil
+}
+
+// prepareIntersections applies edits to inters (in place, for the valid
+// ones) and returns the resulting intersections in the order of edited,
+// with each one's validation problems (prefixed with its name when there are
+// several).
+func prepareIntersections(net *sumonet.Network, n *model.Network, inters []model.Intersection, edited []model.Intersection, minimums model.TimingDefaults) ([]model.Intersection, [][]string, error) {
 	var saved []model.Intersection
-	var problems []string
+	var problems [][]string
+	seen := map[string]bool{}
 	for _, ed := range edited {
 		idx := -1
 		for i := range inters {
@@ -176,14 +267,18 @@ func (e *Editor) SaveIntersections(ctx context.Context, n *model.Network, edited
 			}
 		}
 		if idx < 0 {
-			return nil, store.ErrNotFound
+			return nil, nil, store.ErrNotFound
 		}
+		if seen[ed.ID] {
+			return nil, nil, &ErrInvalid{[]string{inters[idx].Name + " is edited twice in one change."}}
+		}
+		seen[ed.ID] = true
 		cur := inters[idx]
 		in := cur
 		in.Name, in.ExternalRef = strings.TrimSpace(ed.Name), strings.TrimSpace(ed.ExternalRef)
 		in.SignalGroups, in.Stages, in.Plans, in.Schedule = ed.SignalGroups, ed.Stages, ed.Plans, ed.Schedule
 		in.Transitions, in.Intergreens, in.Timing = ed.Transitions, ed.Intergreens, ed.Timing
-		in.Detectors = ed.Detectors
+		in.Detectors = append([]model.Detector(nil), ed.Detectors...)
 		for i := range in.Detectors {
 			d := &in.Detectors[i]
 			if at, ok := net.PositionOnLane(d.Lane, d.PosM+d.LengthM/2); ok {
@@ -197,31 +292,174 @@ func (e *Editor) SaveIntersections(ctx context.Context, n *model.Network, edited
 			}
 		}
 		GreenStates(net, &in, n.DrivingSide == "left")
-		if p := Validate(net, &in, minimums); len(p) > 0 {
-			if len(edited) > 1 {
-				for i := range p {
-					p[i] = in.Name + ": " + p[i]
-				}
+		p := Validate(net, &in, minimums)
+		if len(p) > 0 && len(edited) > 1 {
+			for i := range p {
+				p[i] = in.Name + ": " + p[i]
 			}
-			problems = append(problems, p...)
-			continue
 		}
-		in.Controllable, in.ConversionError = true, ""
-		in.Verified = ed.Verified
-		inters[idx] = in
-		v.Changes = append(v.Changes, "Edited "+in.Name)
+		if len(p) == 0 {
+			in.Controllable, in.ConversionError = true, ""
+			in.Verified = ed.Verified
+			inters[idx] = in
+		}
 		saved = append(saved, in)
+		problems = append(problems, p)
 	}
-	if len(problems) > 0 {
-		return nil, &ErrInvalid{problems}
+	return saved, problems, nil
+}
+
+// DescribeChanges lists what differs between two versions of an
+// intersection, for previews.
+func DescribeChanges(a, b *model.Intersection) []string {
+	var out []string
+	if a.Name != b.Name {
+		out = append(out, fmt.Sprintf("Name %q → %q", a.Name, b.Name))
 	}
-	if err := e.writeDerived(n, v, net, inters); err != nil {
-		return nil, err
+	if a.ExternalRef != b.ExternalRef {
+		out = append(out, fmt.Sprintf("External reference %q → %q", a.ExternalRef, b.ExternalRef))
 	}
-	if err := e.Store.SaveVersion(ctx, v, inters); err != nil {
-		return nil, err
+	if a.Verified != b.Verified {
+		out = append(out, fmt.Sprintf("Reviewed %v → %v", a.Verified, b.Verified))
 	}
-	return saved, nil
+	ga := map[string]model.SignalGroup{}
+	for _, g := range a.SignalGroups {
+		ga[g.ID] = g
+	}
+	for _, g := range b.SignalGroups {
+		o, ok := ga[g.ID]
+		switch {
+		case !ok:
+			out = append(out, fmt.Sprintf("Signal group %s (%s) added with movements %v", g.ID, g.Name, g.Links))
+		case o.Name != g.Name || o.Type != g.Type || fmt.Sprint(o.Links) != fmt.Sprint(g.Links) || o.MinGreenS != g.MinGreenS || o.AmberS != g.AmberS || o.ClearanceS != g.ClearanceS:
+			out = append(out, fmt.Sprintf("Signal group %s: %s", g.ID, diffFields(
+				[]string{"name", "type", "movements", "min green", "amber", "clearance"},
+				[]any{o.Name, o.Type, o.Links, o.MinGreenS, o.AmberS, o.ClearanceS},
+				[]any{g.Name, g.Type, g.Links, g.MinGreenS, g.AmberS, g.ClearanceS})))
+		}
+		delete(ga, g.ID)
+	}
+	for _, id := range sortedKeys(ga) {
+		out = append(out, "Signal group "+id+" removed")
+	}
+	sa := map[string]model.Stage{}
+	for _, s := range a.Stages {
+		sa[s.ID] = s
+	}
+	for _, s := range b.Stages {
+		o, ok := sa[s.ID]
+		switch {
+		case !ok:
+			out = append(out, fmt.Sprintf("Stage %s (%s) added with groups %v", s.ID, s.Name, s.Groups))
+		case o.Name != s.Name || fmt.Sprint(o.Groups) != fmt.Sprint(s.Groups) || o.MinGreenS != s.MinGreenS || o.MaxGreenS != s.MaxGreenS:
+			out = append(out, fmt.Sprintf("Stage %s: %s", s.ID, diffFields(
+				[]string{"name", "groups", "min green", "max green"},
+				[]any{o.Name, o.Groups, o.MinGreenS, o.MaxGreenS},
+				[]any{s.Name, s.Groups, s.MinGreenS, s.MaxGreenS})))
+		}
+		delete(sa, s.ID)
+	}
+	for _, id := range sortedKeys(sa) {
+		out = append(out, "Stage "+id+" removed")
+	}
+	if fmt.Sprint(a.Intergreens) != fmt.Sprint(b.Intergreens) {
+		out = append(out, fmt.Sprintf("Intergreens %v → %v", a.Intergreens, b.Intergreens))
+	}
+	if fmt.Sprint(a.Transitions) != fmt.Sprint(b.Transitions) {
+		out = append(out, fmt.Sprintf("Permitted moves %v → %v", a.Transitions, b.Transitions))
+	}
+	if ta, tb := timingText(a.Timing), timingText(b.Timing); ta != tb {
+		out = append(out, "Timing overrides "+ta+" → "+tb)
+	}
+	pa := map[string]model.Plan{}
+	for _, p := range a.Plans {
+		pa[p.ID] = p
+	}
+	for _, p := range b.Plans {
+		o, ok := pa[p.ID]
+		switch {
+		case !ok:
+			out = append(out, fmt.Sprintf("Plan %s (%s) added: offset %.0f s, stages %s", p.ID, p.Name, p.OffsetS, planStages(p)))
+		case o.Name != p.Name || o.OffsetS != p.OffsetS || planStages(o) != planStages(p):
+			out = append(out, fmt.Sprintf("Plan %s: %s", p.ID, diffFields([]string{"name", "offset", "stages"},
+				[]any{o.Name, o.OffsetS, planStages(o)}, []any{p.Name, p.OffsetS, planStages(p)})))
+		}
+		delete(pa, p.ID)
+	}
+	for _, id := range sortedKeys(pa) {
+		out = append(out, "Plan "+id+" removed")
+	}
+	if fmt.Sprint(a.Schedule) != fmt.Sprint(b.Schedule) {
+		out = append(out, fmt.Sprintf("Schedule %s → %s", schedule(a.Schedule), schedule(b.Schedule)))
+	}
+	da := map[string]model.Detector{}
+	for _, d := range a.Detectors {
+		da[d.ID] = d
+	}
+	for _, d := range b.Detectors {
+		o, ok := da[d.ID]
+		switch {
+		case !ok:
+			out = append(out, fmt.Sprintf("Detector %s (%s) added on lane %s", d.ID, d.Name, d.Lane))
+		case o.Name != d.Name:
+			out = append(out, fmt.Sprintf("Detector %s renamed %s → %s", d.ID, o.Name, d.Name))
+		case o.Lane != d.Lane || o.PosM != d.PosM || o.LengthM != d.LengthM || o.Type != d.Type || o.Purpose != d.Purpose:
+			out = append(out, fmt.Sprintf("Detector %s moved or changed", d.ID))
+		}
+		delete(da, d.ID)
+	}
+	for _, id := range sortedKeys(da) {
+		out = append(out, "Detector "+id+" removed")
+	}
+	return out
+}
+
+func timingText(t *model.TimingDefaults) string {
+	if t == nil {
+		return "none"
+	}
+	var parts []string
+	for _, f := range []struct {
+		name string
+		v    float64
+	}{{"amber", t.AmberS}, {"all-red", t.AllRedMinS}, {"red-amber", t.RedAmberS}, {"min green", t.MinGreenS}, {"ped walk", t.PedWalkMinS}, {"ped clearance", t.PedClearanceMinS}} {
+		if f.v > 0 {
+			parts = append(parts, fmt.Sprintf("%s %g s", f.name, f.v))
+		}
+	}
+	if len(parts) == 0 {
+		return "none"
+	}
+	return strings.Join(parts, ", ")
+}
+
+func diffFields(names []string, a, b []any) string {
+	var parts []string
+	for i := range names {
+		if fmt.Sprint(a[i]) != fmt.Sprint(b[i]) {
+			parts = append(parts, fmt.Sprintf("%s %v → %v", names[i], a[i], b[i]))
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+func planStages(p model.Plan) string {
+	var parts []string
+	for _, s := range p.Stages {
+		parts = append(parts, fmt.Sprintf("%s %gs", s.Stage, s.GreenS))
+	}
+	return strings.Join(parts, ", ")
+}
+
+func schedule(list []model.ScheduleEntry) string {
+	if len(list) == 0 {
+		return "none"
+	}
+	var parts []string
+	for _, e := range list {
+		parts = append(parts, fmt.Sprintf("%s %s %s", strings.Join(e.DayTypes, "+"), e.Start, e.Plan))
+	}
+	return strings.Join(parts, "; ")
 }
 
 // fitDetectors moves or shortens detectors that no longer fit on their lane
@@ -319,6 +557,9 @@ func mergeEdgePatch(a, b model.EdgePatch) model.EdgePatch {
 	if b.Priority != nil {
 		a.Priority = b.Priority
 	}
+	if b.Delete {
+		a.Delete = true
+	}
 	lanes := append([]model.LanePatch(nil), a.Lanes...)
 	for _, lb := range b.Lanes {
 		found := false
@@ -357,6 +598,10 @@ func writePatchFiles(dir string, p *model.NetworkPatch) (edg, nod, con string, e
 	var eb, nb, cb strings.Builder
 	eb.WriteString("<edges>\n")
 	for _, e := range p.Edges {
+		if e.Delete {
+			fmt.Fprintf(&eb, "  <delete id=\"%s\"/>\n", esc(e.ID))
+			continue
+		}
 		fmt.Fprintf(&eb, `  <edge id="%s"`, esc(e.ID))
 		if e.NumLanes > 0 {
 			fmt.Fprintf(&eb, ` numLanes="%d"`, e.NumLanes)
@@ -653,6 +898,10 @@ func boundary(net *sumonet.Network) (entries, exits map[string]bool) {
 func describePatch(p model.NetworkPatch) []string {
 	var out []string
 	for _, e := range p.Edges {
+		if e.Delete {
+			out = append(out, fmt.Sprintf("Edge %s: removed", e.ID))
+			continue
+		}
 		var what []string
 		if e.NumLanes > 0 {
 			what = append(what, fmt.Sprintf("%d lanes", e.NumLanes))

@@ -7,3 +7,8 @@ import options of this project with left-hand traffic.
 
 Map data © OpenStreetMap contributors, available under the Open Data Commons Open
 Database License (ODbL): https://www.openstreetmap.org/copyright
+
+`capetown-cbd/source.osm.xml.gz` is the OpenStreetMap extract (Overpass, retrieved
+2026-10-27) of the Cape Town CBD network used by the tutorials, and `area.geojson`
+its import polygon (1.42 km²). The MCP server's end-to-end test imports it and
+applies the sample agency files in `internal/trafficmcp/testdata/capetown-cbd`.

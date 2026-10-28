@@ -90,6 +90,10 @@ Edits go into a **draft** version; runs of scenarios on the published version ar
 - **Network editor** (File menu): click a road to change lanes, speed limit, name, priority, lane widths and permissions, or turns. You can also change the junction at its end, for example to remove a signal. Changes are listed as pending until **Apply to draft** regenerates the network and shows the differences. **Publish** makes the draft active and can move scenarios to it.
 - **Corridors:** choose **New corridor**, click intersections in order, and name it.
 
+## Setting a network up with an AI assistant
+
+`traffic-mcp` is an MCP server that lets an assistant such as Claude set up an imported network from a traffic agency's records. It reviews the network (signals near the area boundary, approaches cut by it, dead ends, one-way errors, missing detectors, intergreens shorter than amber plus all-red), fixes roads, renames intersections and detectors to the agency's IDs, sets signal groups, stages and timing, and imports timing plans and schedules. The assistant reads the agency's files in whatever format they come; intersections are matched by name, and rows that do not match clearly are reported, not guessed. Every change goes to the draft and is previewed first; publishing stays your decision. Setup and input formats: `cmd/traffic-mcp/README.md`.
+
 ## Control adapters
 
 **Control → Control adapters** lists registered external adapters and their health. Administrators register an adapter (its key is shown once), rotate keys, and enable or disable adapters. Each adapter also needs a NATS account in the XACT manifest; see `docs/cap/README.md`.

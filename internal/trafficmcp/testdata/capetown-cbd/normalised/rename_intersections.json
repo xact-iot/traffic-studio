@@ -1,0 +1,106 @@
+{
+  "rows": [
+    {
+      "agency_id": "CT101",
+      "name": "Adderley St / Hout St",
+      "lat": -33.9229,
+      "lon": 18.42219
+    },
+    {
+      "agency_id": "CT102",
+      "name": "Adderley St & Longmarket St",
+      "lat": -33.92392,
+      "lon": 18.42118
+    },
+    {
+      "agency_id": "CT103",
+      "name": "Darling St / Adderley St",
+      "lat": -33.9235,
+      "lon": 18.4218
+    },
+    {
+      "agency_id": "CT104",
+      "name": "Strand St & Adderley St",
+      "lat": -33.92205,
+      "lon": 18.42325
+    },
+    {
+      "agency_id": "CT105",
+      "name": "Strand St / Long St",
+      "lat": -33.92058,
+      "lon": 18.42119
+    },
+    {
+      "agency_id": "CT106",
+      "name": "Long St / Wale St",
+      "lat": -33.92349,
+      "lon": 18.41801
+    },
+    {
+      "agency_id": "CT107",
+      "name": "Loop St / Wale St",
+      "lat": -33.92302,
+      "lon": 18.4174
+    },
+    {
+      "agency_id": "CT108",
+      "name": "St Georges Mall / Riebeek St",
+      "lat": -33.9204,
+      "lon": 18.42376
+    },
+    {
+      "agency_id": "CT109",
+      "name": "Hans Strijdom Ave / Buitengracht St",
+      "lat": -33.91582,
+      "lon": 18.42226
+    },
+    {
+      "agency_id": "CT110",
+      "name": "Buitenkant St / Albertas St",
+      "lat": -33.92757,
+      "lon": 18.42364
+    },
+    {
+      "agency_id": "CT111",
+      "name": "Heerengracht",
+      "lat": -33.91977,
+      "lon": 18.42603
+    },
+    {
+      "agency_id": "CT112",
+      "name": "Bree St / Hout St",
+      "lat": -33.92353,
+      "lon": 18.41879
+    },
+    {
+      "agency_id": "CT113",
+      "name": "Darling St / Plein St",
+      "lat": -33.92444,
+      "lon": 18.42305
+    },
+    {
+      "agency_id": "CT114",
+      "name": "Plein St / Darling St (ped crossing)",
+      "lat": -33.92446,
+      "lon": 18.42301
+    },
+    {
+      "agency_id": "CT115",
+      "name": "Adderley St",
+      "lat": -33.9247,
+      "lon": 18.42042
+    },
+    {
+      "agency_id": "CT116",
+      "name": "Buitengracht St / Wale St",
+      "lat": -33.9257,
+      "lon": 18.4152
+    },
+    {
+      "agency_id": "CT117",
+      "name": "Orange St / Annandale Rd",
+      "lat": -33.9313,
+      "lon": 18.4133
+    }
+  ]
+}

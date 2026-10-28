@@ -116,37 +116,55 @@ func placeDetectors(net *sumonet.Network, in *model.Intersection, taken map[stri
 			continue
 		}
 		seen[l.FromLane] = true
-		lane := net.Lanes[l.FromLane]
-		if lane == nil || strings.HasPrefix(lane.ID, ":") || lane.Length < 4 {
-			continue
-		}
-		edge := net.Edges[lane.Edge]
-		_, heading, _ := net.LaneEnd(lane.ID)
-		street := edge.Name
-		if street == "" {
-			street = "Approach"
-		}
-		label := fmt.Sprintf("%s %s L%d", street, Approach(heading), lane.Index)
-		length := math.Min(stopLineLengthM, lane.Length-1)
-		pos := lane.Length - length - 0.5
-		if pos < 0 {
-			pos = 0
-		}
-		at, _ := net.PositionOnLane(lane.ID, pos+length/2)
+		out = append(out, LaneDetectors(net, in, l.FromLane, taken)...)
+	}
+	return out
+}
+
+// ApproachLabel names an approach lane like the import does, for example
+// "Hout Street EB L0": the street, the compass direction of travel and the
+// lane index.
+func ApproachLabel(net *sumonet.Network, laneID string) string {
+	lane := net.Lanes[laneID]
+	if lane == nil {
+		return laneID
+	}
+	street := "Approach"
+	if edge := net.Edges[lane.Edge]; edge != nil && edge.Name != "" {
+		street = edge.Name
+	}
+	_, heading, _ := net.LaneEnd(lane.ID)
+	return fmt.Sprintf("%s %s L%d", street, Approach(heading), lane.Index)
+}
+
+// LaneDetectors returns the detectors the import places on an approach
+// lane: a stop-line lane-area detector, and an advance loop where the lane
+// is long enough. Names are made unique against taken, which is updated.
+func LaneDetectors(net *sumonet.Network, in *model.Intersection, laneID string, taken map[string]bool) []model.Detector {
+	lane := net.Lanes[laneID]
+	if lane == nil || strings.HasPrefix(lane.ID, ":") || lane.Length < 4 {
+		return nil
+	}
+	label := ApproachLabel(net, laneID)
+	length := math.Min(stopLineLengthM, lane.Length-1)
+	pos := lane.Length - length - 0.5
+	if pos < 0 {
+		pos = 0
+	}
+	at, _ := net.PositionOnLane(lane.ID, pos+length/2)
+	out := []model.Detector{{
+		ID: "SL_" + lane.ID, Name: ids.UniqueDeviceName(ids.DeviceName(in.DeviceName, label, "SL"), "SL_"+lane.ID, taken),
+		Type: "e2", Lane: lane.ID, PosM: round1(pos), LengthM: round1(length), Purpose: "stop_line",
+		Lon: at.Lon, Lat: at.Lat, Auto: true,
+	}}
+	if lane.Length >= advanceDistM+5 {
+		apos := lane.Length - advanceDistM
+		at, _ := net.PositionOnLane(lane.ID, apos)
 		out = append(out, model.Detector{
-			ID: "SL_" + lane.ID, Name: ids.UniqueDeviceName(ids.DeviceName(in.DeviceName, label, "SL"), "SL_"+lane.ID, taken),
-			Type: "e2", Lane: lane.ID, PosM: round1(pos), LengthM: round1(length), Purpose: "stop_line",
+			ID: "AD_" + lane.ID, Name: ids.UniqueDeviceName(ids.DeviceName(in.DeviceName, label, "AD"), "AD_"+lane.ID, taken),
+			Type: "e1", Lane: lane.ID, PosM: round1(apos), Purpose: "advance",
 			Lon: at.Lon, Lat: at.Lat, Auto: true,
 		})
-		if lane.Length >= advanceDistM+5 {
-			apos := lane.Length - advanceDistM
-			at, _ := net.PositionOnLane(lane.ID, apos)
-			out = append(out, model.Detector{
-				ID: "AD_" + lane.ID, Name: ids.UniqueDeviceName(ids.DeviceName(in.DeviceName, label, "AD"), "AD_"+lane.ID, taken),
-				Type: "e1", Lane: lane.ID, PosM: round1(apos), Purpose: "advance",
-				Lon: at.Lon, Lat: at.Lat, Auto: true,
-			})
-		}
 	}
 	return out
 }

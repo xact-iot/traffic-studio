@@ -80,7 +80,13 @@ func Import(t testing.TB) *Env {
 // ImportArea imports a bounding box of the sample extract into a fresh store.
 func ImportArea(t testing.TB, name string, box geo.BBox) *Env {
 	t.Helper()
-	osmPath := SampleOSM(t)
+	area := model.Area{Type: "bbox", Ring: []geo.LonLat{{Lon: box.West, Lat: box.South}, {Lon: box.East, Lat: box.North}}}
+	return ImportOSM(t, name, SampleOSM(t), area)
+}
+
+// ImportOSM imports an area of an OSM file into a fresh store.
+func ImportOSM(t testing.TB, name, osmPath string, area model.Area) *Env {
+	t.Helper()
 	tools := Tools(t)
 	dir := t.TempDir()
 	ctx := context.Background()
@@ -91,8 +97,9 @@ func ImportArea(t testing.TB, name string, box geo.BBox) *Env {
 	t.Cleanup(func() { st.Close() })
 	e := &Env{Dir: dir, Store: st, Layout: files.Layout{Root: filepath.Join(dir, "data")}, Tools: tools, Log: Logger()}
 	im := importer.New(st, e.Layout, tools, osm.Downloader{}, e.Log)
-	area := model.Area{Type: "bbox", Ring: []geo.LonLat{{Lon: box.West, Lat: box.South}, {Lon: box.East, Lat: box.North}}}
-	area.Normalize()
+	if err := area.Normalize(); err != nil {
+		t.Fatal(err)
+	}
 	n := &model.Network{Tenant: "default", Scope: "default", Name: name, DeviceName: strings.ToUpper(name), Area: area, AreaKM2: area.KM2(),
 		DrivingSide: "left", Region: "za", TimeZone: "Africa/Johannesburg", Status: "importing", Source: "upload"}
 	if err := st.CreateNetwork(ctx, n); err != nil {

@@ -1,0 +1,14 @@
+Site No,Detector,Approach,Lane (from kerb),Type,Notes
+CT101,D1,Adderley St northbound,1,Stop line,
+CT101,D2,Adderley St northbound,2,Stop line,
+CT101,D3,Hout St eastbound,1,Stop line,
+CT101,D4,Adderley St northbound,1,Advance,40 m upstream
+CT104,D01,Strand St westbound,1,Stop line,
+CT104,D02,Strand St westbound,2,Stop line,
+CT104,D03,Strand St westbound,3,Stop line,
+CT104,D04,Strand St westbound,4,Stop line,
+CT104,D05,Adderley St southbound,1,Stop line,
+CT104,D06,Adderley St southbound,2,Stop line,
+CT104,D07,Adderley St southbound,3,Stop line,
+CT104,D08,Strand St eastbound,4,Stop line,right-turn pocket
+CT104,D09,Strand St eastbound,1,Advance,

@@ -1,0 +1,36 @@
+{
+  "source": "City traffic signals - fixed time plans (sample data for tests)",
+  "sites": [
+    {
+      "site": "CT101",
+      "plans": [
+        {"plan": "AM", "description": "Morning peak", "cycle": 80, "offset": 10, "offset_ref": "start of stage 1",
+         "splits": {"1": 52, "2": 28}},
+        {"plan": "OP", "description": "Off peak", "cycle": 60, "offset": 0, "offset_ref": "start of stage 1",
+         "splits": {"1": 36, "2": 24}}
+      ]
+    },
+    {
+      "site": "CT104",
+      "plans": [
+        {"plan": "AM", "description": "Morning peak", "cycle": 90, "offset": 12, "offset_ref": "start of stage 1",
+         "splits": {"A": 46, "B": 13, "C": 31}},
+        {"plan": "OP", "description": "Off peak", "cycle": 70, "offset": 0, "offset_ref": "start of stage 1",
+         "splits": {"A": 34, "B": 11, "C": 25}}
+      ]
+    },
+    {
+      "site": "CT106",
+      "plans": [
+        {"plan": "AM", "description": "Morning peak", "cycle": 90, "offset": 52, "offset_ref": "end of stage 1",
+         "greens": {"S1": 34, "S2": 8, "S3": 30}}
+      ]
+    }
+  ],
+  "schedule": [
+    {"days": "Mon-Fri", "from": "00:00", "plan": "OP"},
+    {"days": "Mon-Fri", "from": "06:30", "plan": "AM"},
+    {"days": "Mon-Fri", "from": "09:30", "plan": "OP"},
+    {"days": "Sat-Sun, public holidays", "from": "00:00", "plan": "OP"}
+  ]
+}

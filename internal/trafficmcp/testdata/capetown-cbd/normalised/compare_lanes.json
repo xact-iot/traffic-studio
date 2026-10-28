@@ -1,0 +1,8 @@
+{
+  "approaches": [
+    {"intersection": "Strand Street / Adderley Street", "approach": {"street": "Strand St", "bound": "EB"},
+     "lanes": [{"from_kerb": 1, "turns": ["left"]}, {"from_kerb": 2, "turns": ["through"]}, {"from_kerb": 3, "turns": ["through"]}, {"from_kerb": 4, "turns": ["right"]}]},
+    {"intersection": "Wale Street / Long Street", "approach": {"street": "Wale St", "bound": "WB"},
+     "lanes": [{"from_kerb": 1, "turns": ["left"]}, {"from_kerb": 2, "turns": ["through"]}]}
+  ]
+}

@@ -245,12 +245,16 @@ func Validate(net *sumonet.Network, in *model.Intersection, min model.TimingDefa
 		}
 	}
 	stages := map[string]bool{}
-	detectors := map[string]bool{}
+	detectors, detNames := map[string]bool{}, map[string]bool{}
 	for _, d := range in.Detectors {
 		if d.ID == "" || detectors[d.ID] {
 			add("Detector IDs must be unique and not empty (%q).", d.ID)
 		}
 		detectors[d.ID] = true
+		if d.Name != "" && (detNames[d.Name] || len(d.Name) > 64) {
+			add("Detector names must be unique and at most 64 characters (%q).", d.Name)
+		}
+		detNames[d.Name] = true
 		if !validDetTypes[d.Type] {
 			add("Detector %s has unknown type %q.", d.ID, d.Type)
 		}

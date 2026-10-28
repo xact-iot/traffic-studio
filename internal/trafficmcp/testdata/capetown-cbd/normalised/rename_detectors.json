@@ -1,0 +1,134 @@
+{
+  "detectors": [
+    {
+      "intersection": "CT101",
+      "agency_id": "CT101_D1",
+      "approach": {
+        "street": "Adderley St",
+        "bound": "NB"
+      },
+      "lane_from_kerb": 1,
+      "purpose": "stop_line"
+    },
+    {
+      "intersection": "CT101",
+      "agency_id": "CT101_D2",
+      "approach": {
+        "street": "Adderley St",
+        "bound": "NB"
+      },
+      "lane_from_kerb": 2,
+      "purpose": "stop_line"
+    },
+    {
+      "intersection": "CT101",
+      "agency_id": "CT101_D3",
+      "approach": {
+        "street": "Hout St",
+        "bound": "EB"
+      },
+      "lane_from_kerb": 1,
+      "purpose": "stop_line"
+    },
+    {
+      "intersection": "CT101",
+      "agency_id": "CT101_D4",
+      "approach": {
+        "street": "Adderley St",
+        "bound": "NB"
+      },
+      "lane_from_kerb": 1,
+      "purpose": "advance"
+    },
+    {
+      "intersection": "CT104",
+      "agency_id": "CT104_D01",
+      "approach": {
+        "street": "Strand St",
+        "bound": "WB"
+      },
+      "lane_from_kerb": 1,
+      "purpose": "stop_line"
+    },
+    {
+      "intersection": "CT104",
+      "agency_id": "CT104_D02",
+      "approach": {
+        "street": "Strand St",
+        "bound": "WB"
+      },
+      "lane_from_kerb": 2,
+      "purpose": "stop_line"
+    },
+    {
+      "intersection": "CT104",
+      "agency_id": "CT104_D03",
+      "approach": {
+        "street": "Strand St",
+        "bound": "WB"
+      },
+      "lane_from_kerb": 3,
+      "purpose": "stop_line"
+    },
+    {
+      "intersection": "CT104",
+      "agency_id": "CT104_D04",
+      "approach": {
+        "street": "Strand St",
+        "bound": "WB"
+      },
+      "lane_from_kerb": 4,
+      "purpose": "stop_line"
+    },
+    {
+      "intersection": "CT104",
+      "agency_id": "CT104_D05",
+      "approach": {
+        "street": "Adderley St",
+        "bound": "SB"
+      },
+      "lane_from_kerb": 1,
+      "purpose": "stop_line"
+    },
+    {
+      "intersection": "CT104",
+      "agency_id": "CT104_D06",
+      "approach": {
+        "street": "Adderley St",
+        "bound": "SB"
+      },
+      "lane_from_kerb": 2,
+      "purpose": "stop_line"
+    },
+    {
+      "intersection": "CT104",
+      "agency_id": "CT104_D07",
+      "approach": {
+        "street": "Adderley St",
+        "bound": "SB"
+      },
+      "lane_from_kerb": 3,
+      "purpose": "stop_line"
+    },
+    {
+      "intersection": "CT104",
+      "agency_id": "CT104_D08",
+      "approach": {
+        "street": "Strand St",
+        "bound": "EB"
+      },
+      "lane_from_kerb": 4,
+      "purpose": "stop_line"
+    },
+    {
+      "intersection": "CT104",
+      "agency_id": "CT104_D09",
+      "approach": {
+        "street": "Strand St",
+        "bound": "EB"
+      },
+      "lane_from_kerb": 1,
+      "purpose": "advance"
+    }
+  ]
+}

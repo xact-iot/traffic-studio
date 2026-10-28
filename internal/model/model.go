@@ -196,6 +196,9 @@ type EdgePatch struct {
 	Name     *string     `json:"name,omitempty"`
 	Priority *int        `json:"priority,omitempty"`
 	Lanes    []LanePatch `json:"lanes,omitempty"`
+	// Delete removes the edge, for example a wrong direction of a road
+	// that is one-way in reality.
+	Delete bool `json:"delete,omitempty"`
 }
 
 type LanePatch struct {

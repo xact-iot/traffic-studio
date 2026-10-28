@@ -1,0 +1,49 @@
+{
+  "intersections": [
+    {
+      "intersection": "CT101",
+      "signal_groups": [
+        {"id": "SG1", "name": "Adderley St NB ahead", "existing": "B", "min_green_s": 8, "amber_s": 4},
+        {"id": "SG2", "name": "Hout St EB left", "existing": "A", "min_green_s": 6, "amber_s": 4}
+      ],
+      "stages": [
+        {"id": "1", "name": "Adderley St", "existing": "S2", "groups": ["SG1"], "min_green_s": 8, "max_green_s": 45},
+        {"id": "2", "name": "Hout St", "existing": "S1", "groups": ["SG2"], "min_green_s": 6, "max_green_s": 25}
+      ],
+      "intergreens": [
+        {"from": "SG1", "to": "SG2", "seconds": 6},
+        {"from": "SG2", "to": "SG1", "seconds": 6}
+      ],
+      "timing": {"amber_s": 4, "all_red_s": 2, "red_amber_s": 0}
+    },
+    {
+      "intersection": "CT104",
+      "signal_groups": [
+        {"id": "1", "name": "Strand St ahead and left", "min_green_s": 10, "amber_s": 4, "movements": [
+          {"approach": {"street": "Strand St", "bound": "WB"}, "turns": ["left", "through"]},
+          {"approach": {"street": "Strand St", "bound": "EB"}, "turns": ["left", "through"]}
+        ]},
+        {"id": "2", "name": "Strand St right turns", "min_green_s": 5, "amber_s": 4, "movements": [
+          {"approach": {"street": "Strand St", "bound": "WB"}, "turns": ["right"]},
+          {"approach": {"street": "Strand St", "bound": "EB"}, "turns": ["right"]}
+        ]},
+        {"id": "3", "name": "Adderley St", "min_green_s": 8, "amber_s": 4, "movements": [
+          {"approach": {"street": "Adderley St", "bound": "NB"}},
+          {"approach": {"street": "Adderley St", "bound": "SB"}}
+        ]}
+      ],
+      "stages": [
+        {"id": "A", "name": "Strand St", "groups": ["1", "2"], "min_green_s": 10, "max_green_s": 50},
+        {"id": "B", "name": "Strand St right turns", "groups": ["2"], "min_green_s": 5, "max_green_s": 15},
+        {"id": "C", "name": "Adderley St", "groups": ["3"], "min_green_s": 8, "max_green_s": 40}
+      ],
+      "intergreens": [
+        {"from": "1", "to": "3", "seconds": 6},
+        {"from": "2", "to": "3", "seconds": 7},
+        {"from": "3", "to": "1", "seconds": 6},
+        {"from": "3", "to": "2", "seconds": 5}
+      ],
+      "timing": {"amber_s": 4, "all_red_s": 2, "ped_walk_s": 6, "ped_clearance_s": 10}
+    }
+  ]
+}

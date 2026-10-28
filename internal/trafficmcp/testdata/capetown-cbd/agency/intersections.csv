@@ -1,0 +1,18 @@
+Site No,Intersection,Controller,Latitude,Longitude,Comment
+CT101,ADDERLEY ST / HOUT ST,ATC-3,-33.92290,18.42219,
+CT102,Adderley St & Longmarket St,ATC-3,-33.92392,18.42118,
+CT103,Darling St / Adderley St,ATC-4,-33.92350,18.42180,
+CT104,Strand St & Adderley St,ATC-4,-33.92205,18.42325,CBD master
+CT105,Strand St / Long St,ATC-4,-33.92058,18.42119,
+CT106,Long St / Wale St,ATC-4,-33.92349,18.41801,
+CT107,Loop St / Wale St,ATC-3,-33.92302,18.41740,
+CT108,St Georges Mall / Riebeek St,ATC-3,-33.92040,18.42376,
+CT109,Hans Strijdom Ave / Buitengracht St,ATC-4,-33.91582,18.42226,
+CT110,Buitenkant St / Albertas St,ATC-3,-33.92757,18.42364,
+CT111,Heerengracht,ATC-3,-33.91977,18.42603,median signal
+CT112,Bree St / Hout St,ATC-3,-33.92353,18.41879,
+CT113,Darling St / Plein St,ATC-4,-33.92444,18.42305,
+CT114,Plein St / Darling St (ped crossing),PX-1,-33.92446,18.42301,separate pedestrian controller
+CT115,Adderley St,ATC-3,-33.92470,18.42042,
+CT116,Buitengracht St / Wale St,ATC-4,-33.92570,18.41520,
+CT117,Orange St / Annandale Rd,ATC-3,-33.93130,18.41330,

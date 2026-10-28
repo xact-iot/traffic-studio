@@ -1153,6 +1153,18 @@ func (s *Store) GetBatch(ctx context.Context, tenant, scope, id string) (*model.
 	return &b, nil
 }
 
+// DeleteBatch removes a batch record (not its runs).
+func (s *Store) DeleteBatch(ctx context.Context, tenant, scope, id string) error {
+	res, err := s.db.ExecContext(ctx, s.q(`DELETE FROM batches WHERE id=? AND tenant=? AND scope=?`), id, tenant, scope)
+	if err != nil {
+		return err
+	}
+	if c, _ := res.RowsAffected(); c == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // ListBatches lists a network's batches, newest first; networkID "" lists
 // unfinished batches of all tenants (for recovery at startup).
 func (s *Store) ListBatches(ctx context.Context, tenant, scope, networkID string) ([]model.Batch, error) {

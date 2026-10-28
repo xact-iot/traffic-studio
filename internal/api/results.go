@@ -362,7 +362,16 @@ func (s *Service) compareRuns(ctx context.Context, c Caller, raw json.RawMessage
 		}
 		return v
 	}
+	emissions := false
+	for _, r := range runs {
+		if r.Summary.CO2Kg > 0 || r.Summary.FuelL > 0 {
+			emissions = true
+		}
+	}
 	for _, m := range summaryMetrics {
+		if !emissions && (m.key == "co2_kg" || m.key == "fuel_l") {
+			continue
+		}
 		row := metricRow{Metric: m.key, Label: m.label, Unit: m.unit, Better: m.better}
 		bv := values(groups[base], m.get)
 		bm, _ := kpi.MeanCI(bv)
@@ -380,6 +389,10 @@ func (s *Service) compareRuns(ctx context.Context, c Caller, raw json.RawMessage
 			row.Groups = append(row.Groups, mv)
 		}
 		table = append(table, row)
+	}
+	warnings = append(warnings, dataQuality(groups, base)...)
+	if !emissions {
+		warnings = append(warnings, "Emissions were not recorded in these runs. To compare CO2 and fuel, turn on Emissions in the scenario's Timing & simulation tab and run them again.")
 	}
 
 	// Results files: series, difference map and trip distributions.
@@ -527,6 +540,33 @@ func likeForLike(runs []*model.Run) []string {
 		}
 		if f.warmup != first.warmup {
 			note("The runs have different warm-up periods.")
+		}
+	}
+	return out
+}
+
+// dataQuality warns where averages flatter a group: vehicles removed by
+// teleporting, or traffic it served much less of than the baseline, are
+// not in its travel times and delays.
+func dataQuality(groups []*compareGroup, base int) []string {
+	mean := func(g *compareGroup, get func(*model.RunSummary) float64) float64 {
+		t := 0.0
+		for _, r := range g.runs {
+			t += get(r.Summary)
+		}
+		return t / float64(len(g.runs))
+	}
+	trips := func(s *model.RunSummary) float64 { return float64(s.Trips) }
+	baseTrips := mean(groups[base], trips)
+	var out []string
+	for gi, g := range groups {
+		if tp := mean(g, func(s *model.RunSummary) float64 { return float64(s.Teleports) }); tp >= 1 {
+			out = append(out, fmt.Sprintf("%s: %.0f vehicles per run were teleported (removed when stuck), so its delays and travel times are understated.", g.Label, tp))
+		}
+		if gi != base && baseTrips > 0 {
+			if d := (mean(g, trips) - baseTrips) / baseTrips; d < -0.05 {
+				out = append(out, fmt.Sprintf("%s completed %.0f%% fewer trips than the baseline. Traffic it did not serve is missing from its averages; compare total delay and trips completed as well.", g.Label, -d*100))
+			}
 		}
 	}
 	return out

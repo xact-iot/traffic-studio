@@ -768,8 +768,16 @@
         ['Control', [item('open-adapters', 'Control adapters…'), ready && item('open-scenario', 'Control assignment (scenario editor)…'), item('open-templates', 'Incident templates…')]],
         ['Help', [item('shortcuts', 'Keyboard shortcuts'), item('about', 'About')]],
       ];
-      this.$('.ts-menubar').innerHTML = menus.map(([name, items]) => `<div class="ts-menu"><button class="ts-mtitle" aria-haspopup="true">${name}</button><div class="ts-mdrop" role="menu">${items.filter(Boolean).join('') || '<span class="ts-mempty">Nothing available</span>'}</div></div>`).join('')
-        + `<div class="ts-mspacer"></div><span class="ts-svc" role="status"></span><span class="ts-brand">Traffic Studio</span>`;
+      const drops = menus.map(([, items]) => items.filter(Boolean).join('') || '<span class="ts-mempty">Nothing available</span>');
+      // Background refreshes re-render the menus: update the items in place,
+      // so a menu the user has open (by hover or focus) stays open.
+      const bar = this.$('.ts-menubar'), titles = [...bar.querySelectorAll('.ts-mtitle')].map(b => b.textContent);
+      if (titles.join() === menus.map(m => m[0]).join()) {
+        bar.querySelectorAll('.ts-mdrop').forEach((d, i) => { if (d.innerHTML !== drops[i]) d.innerHTML = drops[i]; });
+      } else {
+        bar.innerHTML = menus.map(([name], i) => `<div class="ts-menu"><button class="ts-mtitle" aria-haspopup="true">${name}</button><div class="ts-mdrop" role="menu">${drops[i]}</div></div>`).join('')
+          + `<div class="ts-mspacer"></div><span class="ts-svc" role="status"></span><span class="ts-brand">Traffic Studio</span>`;
+      }
       this.renderService();
     }
 
@@ -1189,6 +1197,7 @@
     return `<svg class="ts-chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${parts}${labels.join('')}<text x="${P.l}" y="${P.t + 8}">${fmt(hi)}</text></svg>`;
   }
   const PALETTE = ['#2563eb', '#dc2626', '#16a34a', '#d97706', '#7c3aed', '#0891b2'];
+  const SERIES_LABEL = { delay_veh_h: 'Delay (vehicle-hours)', delay_s: 'Delay (s per vehicle)', queue_veh: 'Queue (vehicles)', travel_time_s: 'Travel time (s)', volume_vph: 'Volume (veh/h)' };
   const SECTION_LABEL = { window: 'time window', demand: 'demand', timing: 'signal timing', sim: 'simulation settings', control: 'control', incidents: 'incidents', observability: 'observability', variants: 'variants' };
   const INCIDENT_TYPES = [
     ['lane_closure', 'Lane closure'], ['road_closure', 'Road closure'], ['speed_restriction', 'Speed restriction / roadworks'], ['accident', 'Accident'],
@@ -1302,7 +1311,7 @@
         return `<div class="ts-batch"><div><b>${esc(b.name)}</b> <span class="ts-badge ${b.state}">${esc(b.state)}</span> ${b.done}/${b.total} runs
           ${active && b.queue_position ? ` · ${b.queue_position} batch(es) ahead` : ''}${active && b.remaining_s ? ` · about ${fmt(b.remaining_s / 60, 1)} min left` : ''}
           <span class="ts-spacer"></span>${active && this.can('operate') ? `<button data-act="batch-cancel" data-id="${b.id}">Cancel</button>` : ''}
-          ${b.done >= 2 ? `<button data-act="batch-compare" data-id="${b.id}">Compare</button>` : ''}</div>
+          ${b.done >= 2 ? `<button data-act="batch-compare" data-id="${b.id}">Compare</button>` : ''}${!active && this.can('engineer') ? `<button class="ts-del" data-act="batch-del" data-id="${b.id}" title="Delete the batch and its runs">${TRASH_ICON}</button>` : ''}</div>
           <div class="ts-progress"><i style="width:${pct}%"></i></div>
           <details><summary>${b.items.length} runs</summary><table class="ts-table"><tr><th>Variant</th><th>Seed</th><th>State</th><th>Progress</th></tr>${b.items.map(it => `<tr><td>${esc(it.variant || 'scenario control')}</td><td>${it.seed}</td><td>${esc(it.state)}${it.error ? ` <span class="warn" title="${esc(it.error)}">⚠</span>` : ''}</td><td>${Math.round((it.progress || 0) * 100)}%</td></tr>`).join('')}</table></details></div>`;
       }).join('');
@@ -1410,7 +1419,7 @@
       const groups = r.groups.map((g, i) => `<th><i class="ts-sw" style="background:${color(i)}"></i>${esc(g.label)}<br><span class="muted">${g.run_ids.length} run(s)${g.key === r.baseline ? ' · baseline' : ` · <button class="ts-link" data-act="cmp-base" data-id="${esc(g.key)}">make baseline</button>`}</span></th>`).join('');
       const rows = r.table.map(row => `<tr><td>${esc(row.label)}${row.unit ? ` <span class="muted">(${esc(row.unit)})</span>` : ''}</td>${row.groups.map((v, i) => {
         const base = r.groups[i].key === r.baseline;
-        const better = row.better === 'lower' ? v.diff < 0 : row.better === 'higher' ? v.diff > 0 : null;
+        const better = !v.diff ? null : row.better === 'lower' ? v.diff < 0 : row.better === 'higher' ? v.diff > 0 : null;
         return `<td><b>${fmt(v.mean, 1)}</b>${v.ci95 ? ` ± ${fmt(v.ci95, 1)}` : ''}${base ? '' : `<br><span class="${better === null ? '' : better ? 'good' : 'warn'}">${v.diff > 0 ? '+' : ''}${fmt(v.diff, 1)} (${v.diff_pct > 0 ? '+' : ''}${fmt(v.diff_pct, 1)}%)</span>${v.significant ? ' <b title="p = ' + v.p + '">*</b>' : v.p < 1 ? ` <span class="muted" title="p = ${v.p}">n.s.</span>` : ''}`}</td>`;
       }).join('')}</tr>`).join('');
       const s = r.series;
@@ -1419,7 +1428,7 @@
       return `${saved}${pick}${(r.warnings || []).length ? `<div class="ts-callout warn">${r.warnings.map(esc).join('<br>')}</div>` : ''}
         <table class="ts-table wide"><tr><th>Measure</th>${groups}</tr>${rows}</table>
         <p class="muted">Mean ± 95% confidence interval over seeds; * = significant difference from the baseline (Welch's t-test, p &lt; 0.05).</p>
-        <div class="ts-subh">${esc(s.name.replace(/_/g, ' '))} over time ${s.object ? `(${esc(s.object)} ${esc(s.id)})` : '(network)'}</div>${chart}
+        <div class="ts-subh">${esc(SERIES_LABEL[s.name] || s.name.replace(/_/g, ' '))} over time ${s.object ? `(${esc(s.object)} ${esc(s.id)})` : '(network)'}</div>${chart}
         <div class="ts-subh">Trip travel time distribution (minutes)</div>${hist}
         <div class="ts-inline"><label><input type="checkbox" data-change="cmp-diff" ${w.showDiff ? 'checked' : ''}> Difference map: links coloured by change in travel time</label>
           ${r.groups.length > 2 ? `<select data-change="cmp-diff-key">${r.groups.filter(g => g.key !== r.baseline).map(g => `<option value="${esc(g.key)}" ${g.key === w.diffKey ? 'selected' : ''}>${esc(g.label)}</option>`).join('')}</select>` : ''}
@@ -1857,6 +1866,7 @@
         case 'batch-start': this.startBatch(b.closest('form')); return true;
         case 'batch-cancel': if (confirm('Cancel this batch? Running runs stop; queued runs are cancelled.')) this.callOk('cancel_batch', { id }, 'Batch cancelled.').then(() => this.loadBatches()); return true;
         case 'batch-compare': this.openWork('compare', { batchId: id, canDock: true }); return true;
+        case 'batch-del': if (confirm('Delete this batch and all its runs? Their results cannot be recovered.')) this.callOk('delete_batch', { id }, 'Batch deleted.').then(() => { this.loadBatches(); this.loadDetail(true); }); return true;
         // results
         case 'res-select': w.object = b.dataset.object; w.objectId = id; w.objectName = b.dataset.name; w.metric = null; this.highlightObject(w.object, id); this.loadResults(); return true;
         case 'res-metric': w.metric = id; this.renderWork(); return true;

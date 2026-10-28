@@ -47,6 +47,7 @@
     "create_scenario",
     "dashboard",
     "delete_adapter",
+    "delete_batch",
     "delete_comparison",
     "delete_corridor",
     "delete_incident_template",

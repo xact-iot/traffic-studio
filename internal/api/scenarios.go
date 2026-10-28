@@ -631,6 +631,46 @@ func (s *Service) cancelBatch(ctx context.Context, c Caller, raw json.RawMessage
 	return s.batchView(b), nil
 }
 
+// deleteBatch removes a finished batch and its runs.
+func (s *Service) deleteBatch(ctx context.Context, c Caller, raw json.RawMessage) (any, error) {
+	id, err := s.needID(raw)
+	if err != nil {
+		return nil, err
+	}
+	b, err := s.Store.GetBatch(ctx, c.Tenant, c.Scope, id)
+	if err != nil {
+		return nil, err
+	}
+	if b.State == session.BatchQueued || b.State == session.BatchRunning {
+		return nil, errf("conflict", "Cancel the batch before deleting it.")
+	}
+	if b.CreatedBy != c.UserID && !c.Can(PermAdmin) {
+		return nil, errf("forbidden", "Only the batch's creator or an administrator can delete it.")
+	}
+	runs := 0
+	for _, it := range b.Items {
+		if it.RunID == "" {
+			continue
+		}
+		r, err := s.Store.GetRun(ctx, c.Tenant, c.Scope, it.RunID)
+		if err != nil {
+			continue // already deleted on its own
+		}
+		if err := s.Store.DeleteRun(ctx, c.Tenant, c.Scope, r.ID); err != nil {
+			return nil, err
+		}
+		if err := s.Sessions.DeleteRunFiles(r); err != nil {
+			s.Log.Warn("run files not removed", "run", r.ID, "err", err)
+		}
+		runs++
+	}
+	if err := s.Store.DeleteBatch(ctx, c.Tenant, c.Scope, b.ID); err != nil {
+		return nil, err
+	}
+	s.audit(ctx, c, "delete_batch", b.ID, "ok", fmt.Sprintf("%d runs", runs))
+	return map[string]any{"deleted": b.ID, "runs": runs}, nil
+}
+
 // ---- Incidents (INC-01, INC-04, INC-06) ----
 
 func (s *Service) incidentCommand(ctx context.Context, c Caller, raw json.RawMessage) (any, error) {

@@ -147,6 +147,7 @@ func New(s *Service) *Service {
 		"list_batches":             {PermView, false, s.listBatches},
 		"get_batch":                {PermView, false, s.getBatch},
 		"cancel_batch":             {PermOperate, true, s.cancelBatch},
+		"delete_batch":             {PermEngineer, true, s.deleteBatch},
 		"incident":                 {PermOperate, true, s.incidentCommand},
 		"save_run_incidents":       {PermEngineer, true, s.saveRunIncidents},
 		"rerun":                    {PermOperate, true, s.rerun},

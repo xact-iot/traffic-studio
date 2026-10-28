@@ -12,6 +12,12 @@
       "runtimeExecutable": "bash",
       "runtimeArgs": ["-c", "TRAFFIC_LISTEN_ADDR=127.0.0.1:8094 TRAFFIC_DEV_NATS=127.0.0.1:4223 TRAFFIC_OVERPASS_URL=https://maps.mail.ru/osm/tools/overpass/api/interpreter,https://overpass-api.de/api/interpreter exec dev/run-dev.sh"],
       "port": 8094
+    },
+    {
+      "name": "video-site",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": ["-m", "http.server", "8097", "--bind", "127.0.0.1", "--directory", "build/video-site"],
+      "port": 8097
     }
   ]
 }

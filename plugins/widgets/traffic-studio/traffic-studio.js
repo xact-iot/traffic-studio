@@ -2951,6 +2951,7 @@
   .ts-work.dock{left:auto;width:min(560px,55%)}
   .ts-workh{display:flex;align-items:center;gap:6px;padding:6px 10px;border-bottom:1px solid var(--border-color,#cbd5e1);background:var(--widget-header-bg,#f1f5f9)} .ts-workh b{flex:1}
   .ts-workb{overflow:auto;padding:10px 12px;flex:1}
+  .ts-workb .ts-table th{position:sticky;top:-10px;z-index:1;background:var(--widget-bg,#fff)}
   .ts-table.wide{width:100%} .ts-table td,.ts-table th{padding:3px 6px;vertical-align:top} .ts-table tr.sel{background:color-mix(in srgb,var(--accent-color,#2563eb) 12%,transparent)}
   .ts-click{cursor:pointer} .ts-click:hover{background:var(--sidebar-hover,#e2e8f0)}
   .ts-inline{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:6px 0}

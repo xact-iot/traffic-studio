@@ -144,7 +144,30 @@ module.exports = {
         await t.highlight(t.$('.ts-work svg'), '', { soft: true, pad: 3 });
       } },
     { id: 'res4', say: 'Further down, every approach. Look at the degree of saturation, the share of capacity used; at green use; and at arrivals on green, which show how well coordination works. Spillback marks a queue that reached the junction behind it.',
-      async do(t) { await t.clearHighlights(); await t.highlight(t.$('.ts-work table.wide'), 'Approaches', { place: 'above', pad: 3 }); } },
+      async do(t) {
+        await t.clearHighlights();
+        // Bring the table's header to the top of the panel, then outline
+        // each column, with its name, as the narration reaches it.
+        await t.eval(w => w.shadowRoot.querySelector('.ts-work table.wide').scrollIntoView({ block: 'start', behavior: 'smooth' }));
+        await t.wait(1500);
+        const column = async (head, label) => {
+          const r = await t.eval((w, h) => {
+            const table = w.shadowRoot.querySelector('.ts-work table.wide'), panel = w.shadowRoot.querySelector('.ts-workb').getBoundingClientRect();
+            const th = [...table.querySelectorAll('th')].find(x => x.textContent.startsWith(h));
+            const c = th.getBoundingClientRect(), tb = table.getBoundingClientRect();
+            return { x: c.x, y: c.y, width: c.width, height: Math.min(tb.bottom, panel.bottom) - c.y - 4 };
+          }, head);
+          await t.clearHighlights();
+          await t.highlight(r, label, { pad: 2, place: 'above' });
+        };
+        await column('DoS', 'Degree of saturation');
+        await t.wait(4000);
+        await column('Green use', 'Green use');
+        await t.wait(1800);
+        await column('On green', 'Arrivals on green');
+        await t.wait(4200);
+        await column('Max queue', 'Spillback');
+      } },
     { id: 'res5', say: 'Each table exports to CSV for your own analysis, and there is a PDF report of the run.',
       async do(t) { await t.clearHighlights(); await t.highlight(t.$('.ts-work [data-act=res-csv][data-kind=network]'), 'CSV', { pad: 3 }); } },
 

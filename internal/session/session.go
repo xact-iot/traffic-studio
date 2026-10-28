@@ -71,7 +71,7 @@ type detector struct {
 	stepOcc   float64
 	total     int // cumulative count since the run started
 	// interval aggregation
-	ids       map[string]bool // vehicles seen on an E1 in the previous step
+	ids       map[string]bool // vehicles on the detector in the previous step
 	count     int
 	occSum    float64
 	speedSum  float64
@@ -490,7 +490,7 @@ func (s *Session) subscribe() error {
 			case "e1":
 				_, err = c.Subscribe(traci.DomInductionLoop, d.ID, []byte{traci.LastStepVehicleIDList, traci.LastStepOccupancy, traci.LastStepMeanSpeed})
 			case "e2":
-				_, err = c.Subscribe(traci.DomLaneArea, d.ID, []byte{traci.LastStepOccupancy, traci.LastStepHaltingNumber, traci.LastStepMeanSpeed})
+				_, err = c.Subscribe(traci.DomLaneArea, d.ID, []byte{traci.LastStepVehicleIDList, traci.LastStepOccupancy, traci.LastStepHaltingNumber, traci.LastStepMeanSpeed})
 			default:
 				continue
 			}
@@ -1139,7 +1139,7 @@ func (s *Session) saveState(actor string) (model.SavedState, error) {
 func (s *Session) detectorReadings() []field.DetectorReading {
 	out := make([]field.DetectorReading, 0, len(s.detectors))
 	for _, d := range s.detectors {
-		r := field.DetectorReading{ID: d.ID, Site: d.interID, Count: d.total, Occupancy: d.lastOcc, SpeedMS: -1, Present: len(d.ids) > 0}
+		r := field.DetectorReading{ID: d.ID, Site: d.interID, Count: d.total, Occupancy: d.stepOcc, SpeedMS: -1, Present: len(d.ids) > 0}
 		if d.lastSpeed > 0 {
 			r.SpeedMS = d.lastSpeed / 3.6
 		}

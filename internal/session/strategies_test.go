@@ -17,6 +17,8 @@ import (
 // TestBuiltinStrategies runs every built-in strategy and SUMO's own logic
 // as batch variants with emissions enabled, and checks each completes
 // without falling back and changes the traffic compared with fixed time.
+// The SCOOT-style strategy, which coordinates with its neighbours, runs
+// twice: the same seed must give the same result.
 func TestBuiltinStrategies(t *testing.T) {
 	e := testenv.Import(t)
 	m, _ := manager(t, e)
@@ -38,6 +40,7 @@ func TestBuiltinStrategies(t *testing.T) {
 	for _, n := range names {
 		b.Items = append(b.Items, model.BatchItem{Variant: n, Seed: 1})
 	}
+	b.Items = append(b.Items, model.BatchItem{Variant: "cyclic_optimizer", Seed: 1})
 	if err := m.QueueBatch(ctx, b); err != nil {
 		t.Fatal(err)
 	}
@@ -64,6 +67,12 @@ func TestBuiltinStrategies(t *testing.T) {
 			if ev.Kind == "adapter_fallback" || ev.Kind == "adapter_error" {
 				t.Fatalf("%s: %s", it.Variant, ev.Message)
 			}
+		}
+		if prev := results[it.Variant]; prev != nil {
+			if prev.Trips != r.Summary.Trips || prev.MeanDelayS != r.Summary.MeanDelayS {
+				t.Errorf("%s is not reproducible: %d trips, %.2f s delay, then %d trips, %.2f s", it.Variant, prev.Trips, prev.MeanDelayS, r.Summary.Trips, r.Summary.MeanDelayS)
+			}
+			continue
 		}
 		results[it.Variant] = r.Summary
 		t.Logf("%-17s trips %4d  delay %5.1f s  travel %5.1f s  teleports %3d  CO2 %6.1f kg  fuel %5.1f l",

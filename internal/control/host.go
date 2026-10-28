@@ -618,26 +618,41 @@ func (h *Host) neighbours(in *model.Intersection) []cap.Neighbour {
 			incoming[e.To] = append(incoming[e.To], e)
 		}
 	}
+	// n.Edges is a map: sort, so the search (and the run) is the same
+	// every time.
+	for _, es := range incoming {
+		sort.Slice(es, func(i, j int) bool { return es[i].ID < es[j].ID })
+	}
 	type item struct {
 		junction string
 		dist, tt float64
 	}
+	// Nearest first (Dijkstra by distance), so each neighbour is reached by
+	// its shortest path.
 	best := map[string]cap.Neighbour{}
-	visited := map[string]bool{}
+	done := map[string]bool{}
 	var queue []item
 	for _, j := range in.Junctions {
-		visited[j] = true
 		queue = append(queue, item{junction: j})
 	}
 	for len(queue) > 0 {
-		it := queue[0]
-		queue = queue[1:]
+		k := 0
+		for i := range queue {
+			if queue[i].dist < queue[k].dist {
+				k = i
+			}
+		}
+		it := queue[k]
+		queue = append(queue[:k], queue[k+1:]...)
+		if done[it.junction] {
+			continue
+		}
+		done[it.junction] = true
 		for _, e := range incoming[it.junction] {
 			d := it.dist + e.Length()
-			if d > 2000 || visited[e.From] {
+			if d > 2000 || done[e.From] {
 				continue
 			}
-			visited[e.From] = true
 			tt := it.tt + e.Length()/maxf(e.Speed(), 1)
 			if o, ok := owner[e.From]; ok && o != in.ID {
 				if b, seen := best[o]; !seen || d < b.DistanceM {

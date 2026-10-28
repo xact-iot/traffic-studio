@@ -66,7 +66,7 @@ type DetectorReading struct {
 	ID        string  `json:"id"`
 	Site      string  `json:"site"`
 	Count     int     `json:"count"`
-	Occupancy float64 `json:"occupancy"` // percent, latest interval
+	Occupancy float64 `json:"occupancy"` // percent, over the latest interval the source reports (a simulation step for the simulator)
 	SpeedMS   float64 `json:"speed_ms"`  // -1 when unknown
 	Present   bool    `json:"present"`
 	Fault     string  `json:"fault,omitempty"` // set when the adapter knows the reading is bad

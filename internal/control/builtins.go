@@ -54,6 +54,10 @@ type stageInfo struct {
 	demandDets        []string
 	gap               float64
 	approaches        map[string]bool // approach edges of its groups
+	// recall: a traffic group of the stage has no detector, so its demand
+	// cannot be seen. The stage is always called and runs at least its
+	// plan green, as a controller runs an undetected phase on recall.
+	recall bool
 }
 
 type siteState struct {
@@ -74,6 +78,7 @@ type siteState struct {
 	cycleN    int
 	cycleBase float64 // sim time the current cycle started (first stage began)
 	lastStage string
+	lastGreen map[string]float64 // sim time each stage last ended (max_pressure)
 }
 
 type builtin struct {
@@ -87,7 +92,7 @@ func (b *builtin) Start(_ context.Context, d *cap.Describe) error {
 	b.interval = d.IntervalS
 	for _, in := range d.Intersections {
 		s := &siteState{id: in.ID, byID: map[string]*stageInfo{}, neighbours: in.Neighbours, called: map[string]bool{},
-			lastAct: map[string]float64{}, occGreen: map[string]float64{}, stepsG: map[string]float64{}, splits: map[string]float64{}}
+			lastAct: map[string]float64{}, occGreen: map[string]float64{}, stepsG: map[string]float64{}, splits: map[string]float64{}, lastGreen: map[string]float64{}}
 		traffic := map[string]bool{}
 		approach := map[string]string{}
 		for _, g := range in.SignalGroups {
@@ -109,15 +114,23 @@ func (b *builtin) Start(_ context.Context, d *cap.Describe) error {
 					si.approaches[approach[g]] = true
 				}
 			}
+			detected := map[string]bool{}
 			for _, det := range in.Detectors {
+				used := false
 				for _, g := range det.Groups {
-					if groups[g] {
+					detected[g] = true
+					if groups[g] && !used {
+						used = true
 						si.dets = append(si.dets, det.ID)
 						if det.Purpose == "stop_line" {
 							si.stop = append(si.stop, det.ID)
 						}
-						break
 					}
+				}
+			}
+			for g := range groups {
+				if !detected[g] && !st.DemandDependent {
+					si.recall = true
 				}
 			}
 			si.ext = st.ExtensionDetectors
@@ -178,6 +191,9 @@ func (b *builtin) Tick(_ context.Context, t *cap.Tick) ([]cap.Command, error) {
 		b.observe(s, it, t.SimTime)
 		if !s.taken || it.Mode != "adapter" {
 			s.taken = true
+			for _, si := range s.stages {
+				s.lastGreen[si.id] = t.SimTime // waiting is counted from takeover
+			}
 			out = append(out, cap.Command{Intersection: id, Action: cap.Hold})
 			continue
 		}
@@ -189,7 +205,7 @@ func (b *builtin) Tick(_ context.Context, t *cap.Tick) ([]cap.Command, error) {
 		case "actuated":
 			next = b.actuated(s, it, t.SimTime)
 		case "max_pressure":
-			next = b.maxPressure(s, it)
+			next = b.maxPressure(s, it, t.SimTime)
 		case "ds_split", "cyclic_optimizer":
 			next = b.cyclic(s, it, t.SimTime, ticks)
 		}
@@ -212,6 +228,7 @@ func (b *builtin) observe(s *siteState, it *cap.IntersectionTick, now float64) {
 		// A new stage began: the previous one was served.
 		if s.lastStage != "" {
 			s.called[s.lastStage] = false
+			s.lastGreen[s.lastStage] = now
 		}
 		s.lastStage = it.Stage
 	}
@@ -231,8 +248,8 @@ func (b *builtin) observe(s *siteState, it *cap.IntersectionTick, now float64) {
 		if active && !green {
 			s.called[si.id] = true
 		}
-		if len(si.dets) == 0 && !si.demandDependent {
-			s.called[si.id] = true // no detectors: always demanded
+		if si.recall {
+			s.called[si.id] = true // demand it cannot see: always called
 		}
 		for _, d := range si.ext {
 			if count[d] > 0 || present[d] {
@@ -276,6 +293,9 @@ func (b *builtin) actuated(s *siteState, it *cap.IntersectionTick, now float64) 
 	if cur == nil || it.StageElapsedS < cur.minG {
 		return ""
 	}
+	if cur.recall && it.StageElapsedS < math.Min(cur.planG, cur.maxG) {
+		return "" // undetected traffic: give it at least the plan green
+	}
 	gapOut := now-s.lastAct[cur.id] >= cur.gap
 	maxOut := it.StageElapsedS >= cur.maxG
 	if !gapOut && !maxOut {
@@ -285,10 +305,17 @@ func (b *builtin) actuated(s *siteState, it *cap.IntersectionTick, now float64) 
 }
 
 // maxPressure: after minimum green, switch to the stage with clearly the
-// highest pressure (queued or detected traffic on its approaches).
-func (b *builtin) maxPressure(s *siteState, it *cap.IntersectionTick) string {
+// highest pressure (queued or detected traffic on its approaches). Two
+// practical limits keep it from starving a light approach next to a busy
+// one: at maximum green it moves to the busiest other stage with demand,
+// and a stage with demand that has waited longer than the maximum wait is
+// served next whatever the pressures.
+func (b *builtin) maxPressure(s *siteState, it *cap.IntersectionTick, now float64) string {
 	cur := s.byID[it.Stage]
 	if cur == nil || it.StageElapsedS < cur.minG {
+		return ""
+	}
+	if cur.recall && it.StageElapsedS < math.Min(cur.planG, cur.maxG) {
 		return ""
 	}
 	occ := map[string]float64{}
@@ -312,14 +339,39 @@ func (b *builtin) maxPressure(s *siteState, it *cap.IntersectionTick) string {
 		}
 		return p
 	}
-	best, bestP := "", -1.0
+	demand := func(si *stageInfo) bool { return si.recall || s.called[si.id] || pressure(si) > 0 }
+	// Maximum wait: the longest-waiting stage with demand goes next once it
+	// has waited a cycle and a half (at least 90 s).
+	maxWait := math.Max(90, 1.5*s.cycle)
+	waited, oldest := 0.0, ""
 	for _, id := range s.order {
-		if p := pressure(s.byID[id]); p > bestP {
-			best, bestP = id, p
+		si := s.byID[id]
+		if id == cur.id || !demand(si) {
+			continue
+		}
+		if w := now - s.lastGreen[id]; w > waited {
+			waited, oldest = w, id
 		}
 	}
-	curP := pressure(cur)
-	if best != cur.id && (bestP > 1.2*curP+0.05 || it.StageElapsedS >= cur.maxG) {
+	if oldest != "" && waited >= maxWait {
+		return oldest
+	}
+	best, bestP := "", -1.0
+	other, otherP := "", -1.0
+	for _, id := range s.order {
+		si := s.byID[id]
+		p := pressure(si)
+		if p > bestP {
+			best, bestP = id, p
+		}
+		if id != cur.id && demand(si) && p > otherP {
+			other, otherP = id, p
+		}
+	}
+	if it.StageElapsedS >= cur.maxG {
+		return other
+	}
+	if best != cur.id && bestP > 1.2*pressure(cur)+0.05 {
 		return best
 	}
 	return ""

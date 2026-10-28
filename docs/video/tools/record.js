@@ -109,10 +109,10 @@ class Tutorial {
     this.mouse = to;
     return to;
   }
-  async click(target, { ms = 700, pause = 250 } = {}) {
+  async click(target, { ms = 700, pause = 250, button = 'left' } = {}) {
     await this.moveTo(target, ms);
     await sleep(pause);
-    await this.page.mouse.down(); await sleep(90); await this.page.mouse.up();
+    await this.page.mouse.down({ button }); await sleep(90); await this.page.mouse.up({ button });
     await sleep(300);
   }
   async drag(from, to, ms = 1600) {

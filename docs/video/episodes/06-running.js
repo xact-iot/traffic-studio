@@ -34,6 +34,10 @@ module.exports = {
       if (!n) return `There is no "${name}" network: build episodes 1 to 5 first.`;
       if (n.active_version !== 5) return `The network is at version ${n.active_version}, not 5: rebuild episodes 1 to 5.`;
       if (n.draft_version) await w.api.call('discard_draft', { network_id: n.id });
+      // Batches and scenarios from later episodes.
+      for (const b of (await w.api.call('list_batches', { network_id: n.id })).batches || []) await w.api.call('delete_batch', { id: b.id }).catch(() => {});
+      await w.openNetwork(n.id);
+      for (const s of w.detail.scenarios.filter(s => s.name !== 'AM peak baseline')) await w.api.call('delete_scenario', { id: s.id, delete_runs: true });
       for (let k = 0; k < 20; k++) {
         await w.openNetwork(n.id);
         const runs = (w.detail.runs || []).filter(r => !['queued', 'starting', 'running', 'paused'].includes(r.state));

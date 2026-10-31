@@ -23,4 +23,15 @@ Target length: 5–10 minutes per episode. Narration voice: Kokoro `bm_lewis`.
 | 8 | Incidents | Planning incidents in a scenario; adding them live during a run; saving a live experiment as a scenario; measuring the effect | Everyone |
 | 9 | Improving control algorithms | The control adapter protocol (CAP); writing an adapter with the Python SDK; the Gymnasium environment; testing a new algorithm against the baseline | Software engineers |
 
+## Feature overview
+
+`episodes/00-overview.js` is a stand-alone overview of about nine minutes for
+a traffic engineer deciding whether to use Traffic Studio. It follows the
+[feature overview](../overview/overview.md): title cards for the scope, and
+screencasts of the Cape Town network for the Studio, the intersection
+editor, scenarios, a live run with a crash added on the map, results,
+comparisons and the corridor diagrams. It needs the network as episode 7 or
+later leaves it, and leaves it unchanged: its comparison batch is kept and
+reused, and its live run is deleted.
+
 The episodes are built from scripts in this directory; see `README.md`.

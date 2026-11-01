@@ -273,6 +273,9 @@ func IsLoopbackAddr(addr string) bool {
 }
 
 func dirHas(dir, name string) bool {
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
 	st, err := os.Stat(filepath.Join(dir, name))
 	return err == nil && !st.IsDir()
 }

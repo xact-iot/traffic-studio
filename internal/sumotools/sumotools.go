@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -30,13 +31,22 @@ type Tools struct {
 
 var versionRe = regexp.MustCompile(`(?m)^Eclipse SUMO \S+ (?:Version )?v?([0-9]+\.[0-9]+(?:\.[0-9]+)?)`)
 
+// ExeName returns a binary's file name on this platform ("sumo.exe" on
+// Windows).
+func ExeName(name string) string {
+	if runtime.GOOS == "windows" {
+		return name + ".exe"
+	}
+	return name
+}
+
 // Locate finds the binaries in binDir, or on PATH when binDir is empty.
 func Locate(binDir string) (*Tools, error) {
 	t := &Tools{BinDir: binDir, paths: map[string]string{}, Versions: map[string]string{}}
 	for _, name := range append(required, "polyconvert") {
 		var p string
 		if binDir != "" {
-			cand := filepath.Join(binDir, name)
+			cand := filepath.Join(binDir, ExeName(name))
 			if st, err := os.Stat(cand); err == nil && !st.IsDir() {
 				p = cand
 			}

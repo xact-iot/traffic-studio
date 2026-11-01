@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Starts the traffic-studio service with settings from .env (see
-# .env.example and docs/operator-guide.md). XACT should be running first;
+# .env.example and docs/installation-guide.md). XACT should be running first;
 # the service keeps retrying its NATS connection if it is not. Arguments are
 # passed on, so "./start-traffic-studio.sh backup -o DIR" runs a backup with
 # the same settings.
@@ -21,7 +21,7 @@ if [[ "${1:-}" == "--build" ]]; then
   build=true
   shift
 fi
-# "backup" and "restore" (see docs/operator-guide.md) need only the database
+# "backup" and "restore" (see docs/installation-guide.md) need only the database
 # and data directory settings.
 case "${1:-}" in
   backup|restore) ;;

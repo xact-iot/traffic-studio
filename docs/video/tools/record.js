@@ -72,7 +72,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const ease = x => x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
 
 class Tutorial {
-  constructor(page, capture) { this.page = page; this.capture = capture; this.mouse = { x: VIEW.width * 0.6, y: VIEW.height * 0.5 }; }
+  constructor(page, capture, brand = 'Traffic Studio tutorials') { this.page = page; this.capture = capture; this.brand = brand; this.mouse = { x: VIEW.width * 0.6, y: VIEW.height * 0.5 }; }
   $(selector) { return this.page.locator('traffic-studio').locator(selector).first(); }
   wait(ms) { return sleep(ms); }
   eval(fn, arg) { return this.page.evaluate(([src, a]) => (0, eval)('(' + src + ')')(document.querySelector('traffic-studio'), a), [fn.toString(), arg]); }
@@ -163,7 +163,7 @@ class Tutorial {
   }
   clearHighlights() { return this.page.evaluate(() => document.querySelectorAll('.tut-hl').forEach(e => e.remove())); }
   async card(html) {
-    await this.page.evaluate(html => { const c = document.getElementById('tut-card'); c.innerHTML = html + '<div class="brand">Traffic Studio tutorials</div>'; c.classList.add('on'); document.body.classList.add('tut-carded'); }, html);
+    await this.page.evaluate(([html, brand]) => { const c = document.getElementById('tut-card'); c.innerHTML = html + `<div class="brand">${brand}</div>`; c.classList.add('on'); document.body.classList.add('tut-carded'); }, [html, this.brand]);
     await sleep(700);
   }
   async hideCard() { await this.page.evaluate(() => { document.getElementById('tut-card').classList.remove('on'); document.body.classList.remove('tut-carded'); }); await sleep(700); }
@@ -272,7 +272,7 @@ async function record(episodeFile, durationsFile, outdir) {
   await page.goto(ep.url, { waitUntil: 'networkidle' });
   await page.waitForFunction(() => document.querySelector('traffic-studio')?.map, null, { timeout: 30000 });
   const capture = new Capture(await ctx.newCDPSession(page), path.join(outdir, 'frames'));
-  const t = new Tutorial(page, capture);
+  const t = new Tutorial(page, capture, ep.brand);
   if (ep.setup) await ep.setup(t);
   await page.mouse.move(t.mouse.x, t.mouse.y);
   await capture.start();

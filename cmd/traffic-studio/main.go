@@ -1,5 +1,5 @@
 // Command traffic-studio is the Traffic Simulation Studio service for XACT.
-// See docs/feature-specification.md and docs/operator-guide.md.
+// See docs/feature-specification.md and docs/installation-guide.md.
 package main
 
 import (
@@ -37,8 +37,14 @@ import (
 var version = "0.1.0-dev"
 
 func main() {
+	if path := os.Getenv("TRAFFIC_ENV_FILE"); path != "" {
+		if err := loadEnvFile(path); err != nil {
+			fmt.Fprintln(os.Stderr, "traffic-studio: TRAFFIC_ENV_FILE:", err)
+			os.Exit(1)
+		}
+	}
 	if len(os.Args) > 1 {
-		commands := map[string]func([]string) error{"backup": runBackup, "restore": runRestore}
+		commands := map[string]func([]string) error{"backup": runBackup, "restore": runRestore, "setup": runSetup}
 		if cmd, ok := commands[os.Args[1]]; ok {
 			if err := cmd(os.Args[2:]); err != nil {
 				fmt.Fprintf(os.Stderr, "traffic-studio %s: %v\n", os.Args[1], err)

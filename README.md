@@ -95,7 +95,7 @@ Configures the .xml files used SUMO from Openstreetmap (OSM)
 - [Feature specification](docs/feature-specification.md)
 - [Implementation status (Phases 1 and 2)](docs/implementation-status.md)
 - [Control Adapter Protocol (CAP v1)](docs/cap/README.md)
-- [Operator guide](docs/operator-guide.md): install, configure, register in XACT, run
+- [Installation guide](docs/installation-guide.md): release packages, install, configure, register in XACT, run, back up
 - [User guide](docs/user-guide.md)
 - [Default demand method](docs/demand-quick-method.md)
 - [Sizing benchmark](docs/benchmark.md)

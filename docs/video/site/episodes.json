@@ -1,0 +1,20 @@
+[
+  {"file": "01-import", "title": "Choosing and importing an area", "audience": "Everyone", "poster": "health4@0.7",
+   "summary": "A tour of the Studio, then the Cape Town city centre from an empty map: choosing a study area and its boundary, the driving side, what each import step does, and reading the network summary and health report."},
+  {"file": "02-geometry", "title": "Fixing the road geometry", "audience": "Engineers", "poster": "diff@0.7",
+   "summary": "Checking lane counts, turn lanes, one-way streets and speed limits against the street, correcting them in the network editor, and reviewing the draft's differences before publishing."},
+  {"file": "03-intersections", "title": "Intersections: signal groups, stages and intergreens", "audience": "Engineers", "poster": "stages2@0.85",
+   "summary": "The intersection editor: signal groups and their movements, the conflict matrix, stages and permitted moves, intergreens and pedestrian clearance, and marking an intersection reviewed."},
+  {"file": "04-detectors", "title": "Detectors", "audience": "Everyone", "poster": "map2@0.6",
+   "summary": "Why detector position matters to each control strategy; checking the generated stop-line and advance detectors, and adding, moving and removing them."},
+  {"file": "05-baseline", "title": "Scenarios and a baseline fixed-time plan", "audience": "Engineers", "poster": "gw5@0.5",
+   "summary": "The scenario editor's time window, demand and seed, then a sensible fixed-time baseline: a common cycle from the optimizer and coordinated offsets from the green-wave view."},
+  {"file": "06-running", "title": "Running a simulation and reading the results", "audience": "Everyone", "poster": "step@0.9",
+   "summary": "Starting, pausing and stepping a run, the warm-up, the run summary, and the results explorer by network, intersection and approach, including the data-quality warnings."},
+  {"file": "07-strategies", "title": "Changing the control strategy and comparing results", "audience": "Everyone", "poster": "d2@0.4",
+   "summary": "Actuated, max-pressure, SCATS-style and SCOOT-style control as variants, seeded batches, confidence intervals, and the difference map."},
+  {"file": "08-incidents", "title": "Incidents", "audience": "Everyone", "poster": "live5@0.97",
+   "summary": "A crash added live during a run, kept as a scenario, and replayed against each strategy to measure how it copes, including the traffic it leaves waiting."},
+  {"file": "09-algorithms", "title": "Improving control algorithms", "audience": "Software engineers", "poster": "c1@0.8",
+   "summary": "The Control Adapter Protocol: writing an adapter in Python, connecting it to the Studio, and testing your own algorithm against fixed time and max-pressure."}
+]

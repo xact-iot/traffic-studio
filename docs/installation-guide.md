@@ -7,7 +7,7 @@ This guide explains how to install Traffic Studio on an existing XACT server fro
 Traffic Studio is installed in two steps:
 
 1. **Unpack** the release archive in the XACT installation directory. This creates a single `traffic-studio` folder next to XACT's own files. Nothing in XACT is overwritten.
-2. **Run the install script** in that folder (`install.sh` on Linux, `install.bat` on Windows). It connects Traffic Studio to XACT.
+2. **Run the install script** in the `traffic-studio` folder (`install.sh` on Linux, `install.bat` on Windows). It connects Traffic Studio to XACT. You can run it from any working directory: it finds XACT as the parent of the `traffic-studio` folder, or in the directory given with `-xact DIR`.
 
 Unpacking alone is not enough, because the service and XACT have to be configured to work together:
 

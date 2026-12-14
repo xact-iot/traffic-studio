@@ -23,9 +23,6 @@ Server side code must be written in Go.
    - Software engineers or students testing new control algorithms
    - It is not a traffic planning tool. It is strictly for optimizing existing networks.
 
-A similar commercial product is https://www.cubic.com/transportation/products/intelligent-transportation-solutions/intersection-optimization/synchro-studio
-
-
 ## System components
 
    - XACT server
@@ -104,7 +101,7 @@ Development: `dev/run-dev.sh` runs the service with a browser harness at http://
 
 # MCP
 
-A MCP server will be useful for setting up a network after being imported from OSM, especially for matching the network to the traffic agency's current records. Agency data is typically available in one of different formats, possibly CSV, text tables, spreadsheet, JSON... The LLM must interpret and normalise these to a format suitable for the MCP server.
+The MCP server is useful for setting up a network after being imported from OSM, especially for matching the network to the traffic agency's current records. Agency data is typically available in one of different formats, possibly CSV, text tables, spreadsheet, JSON... The LLM must interpret and normalise these to a format suitable for the MCP server.
 
 A LLM can use the MCP to
 - Check for possible improvements, e.g. intersections on the network boundaries instead of inside the selected boundary.

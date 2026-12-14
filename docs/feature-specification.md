@@ -4,7 +4,7 @@
 | --- | --- |
 | Status | Draft 0.3, for review |
 | Date | 2026-10-24 |
-| Source | [README.md](../README.md) |
+| Source | [Project specification](project-specification.md) |
 | Application ID | `traffic` (XACT application manifest) |
 | Server language | Go (1.25 or later) |
 | UI | XACT plugin widgets, plain JavaScript |
